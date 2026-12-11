@@ -31,6 +31,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   /// Set when the page failed to load (the server still starting, say), so
   /// the next Open chat loads it again instead of only showing the error.
   private var needsReload = false
+  /// Set while a new window waits for its page's first frame (see `reveal`).
+  private var isAwaitingFirstPaint = false
+  /// How long a new window waits for its page before showing anyway.
+  private static let firstPaintTimeout: Duration = .milliseconds(1500)
 
   /// The host every in-window WebUI URL is rewritten to.
   private static let host = "localhost"
@@ -68,10 +72,31 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       }
     } else {
       makeWindow().load(URLRequest(url: target))
+      // Shown once the page has drawn, not now: an empty web view paints
+      // white, which flashed before the WebUI's own background came in.
+      isAwaitingFirstPaint = true
+      let pendingWindow = window
+      Task { [weak self] in
+        try? await Task.sleep(for: Self.firstPaintTimeout)
+        guard let self, self.isAwaitingFirstPaint, self.window === pendingWindow else { return }
+        self.reveal()
+      }
     }
 
+    if !isAwaitingFirstPaint {
+      reveal()
+    }
+  }
+
+  /// Puts the window on screen: on Open chat for a window already open, and
+  /// for a new one once its page has drawn a frame, failed, or taken longer
+  /// than `firstPaintTimeout`. The Dock icon and the activation wait with it,
+  /// so nothing switches to Llama before there is a window to show.
+  private func reveal() {
+    guard let window else { return }
+    isAwaitingFirstPaint = false
     DockIcon.show(for: .chat)
-    window?.makeKeyAndOrderFront(nil)
+    window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
 
@@ -205,6 +230,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     window = nil
     buttonLayout = nil
     needsReload = false
+    isAwaitingFirstPaint = false
     DockIcon.hide(for: .chat)
   }
 }
@@ -284,6 +310,16 @@ extension ChatWindowController: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     needsReload = false
+    guard isAwaitingFirstPaint else { return }
+    // The load event comes before the WebUI has drawn: wait for two frames,
+    // the second starting only once the first has been painted.
+    Task { [weak self] in
+      _ = try? await webView.callAsyncJavaScript(
+        "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))",
+        contentWorld: .page)
+      guard let self, self.isAwaitingFirstPaint else { return }
+      self.reveal()
+    }
   }
 
   func webView(
@@ -309,6 +345,9 @@ extension ChatWindowController: WKNavigationDelegate {
     Self.logger.error("Chat page failed to load: \(error.localizedDescription, privacy: .public)")
     needsReload = true
     setTitlebarOverlaid(false)
+    if isAwaitingFirstPaint {
+      reveal()
+    }
   }
 
   /// A crashed or jettisoned web content process leaves a blank window;
