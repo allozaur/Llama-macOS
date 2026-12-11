@@ -12,6 +12,9 @@ import os.log
 /// link for: the server answers there even when it's also exposed on the
 /// network, and a fixed origin keeps the chat history (IndexedDB, keyed by
 /// origin) from splitting when network access is toggled.
+///
+/// A WebUI that supports it gets the window's title bar, as in a Chrome
+/// install (see `ChatTitlebar`); one that doesn't gets a standard title bar.
 @MainActor
 final class ChatWindowController: NSObject, NSWindowDelegate {
   static let shared = ChatWindowController()
@@ -19,27 +22,48 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private nonisolated static let logger = Logger(subsystem: Logging.subsystem, category: "ChatWindow")
 
   private var window: NSWindow?
-  private var webView: WKWebView?
+  private var webView: ChatWebView?
   private var titleObservation: NSKeyValueObservation?
+  /// Keeps the window buttons placed for the title bar style.
+  private var buttonLayout: WindowButtonLayout?
   /// Where each download in flight is being saved, to reveal it once done.
   private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+  /// Set when the page failed to load (the server still starting, say), so
+  /// the next Open chat loads it again instead of only showing the error.
+  private var needsReload = false
 
   /// The host every in-window WebUI URL is rewritten to.
   private static let host = "localhost"
+
+  /// The name the window's frame is saved under, across openings and launches.
+  private static let frameName = "ChatWindow"
+
+  /// Whether the last page shown had the title bar layout, so the next window
+  /// opens in that style straight away instead of switching once the page
+  /// has loaded. Off until a page has said so: a standard title bar is right
+  /// for any page, while the window buttons would sit over one without the
+  /// layout. A cache, not a preference, so it lives here rather than in
+  /// `UserSettings`.
+  private static let titlebarOverlaidKey = "chatWindowTitlebarOverlaid"
+  private static var lastPageOverlaid: Bool {
+    get { UserDefaults.standard.bool(forKey: titlebarOverlaidKey) }
+    set { UserDefaults.standard.set(newValue, forKey: titlebarOverlaidKey) }
+  }
 
   /// Shows `url` (a WebUI link) in the chat window, creating it if needed.
   ///
   /// Mirrors the Safari web app: a bare origin ("Open chat") brings an open
   /// window forward on whatever it shows, while a link with a query (a model
   /// to select, a captured prompt) navigates, so the WebUI reads the same
-  /// query a browser visit would.
+  /// query a browser visit would. A page that failed to load is loaded again
+  /// either way, as a fresh browser tab would.
   func open(_ url: URL) {
     guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
     components.host = Self.host
     guard let target = components.url else { return }
 
     if let webView, window != nil {
-      if components.query != nil {
+      if components.query != nil || needsReload {
         webView.load(URLRequest(url: target))
       }
     } else {
@@ -52,13 +76,36 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   }
 
   private func makeWindow() -> WKWebView {
+    // The window comes first: the page's title bar script needs its metrics.
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    window.title = "Chat"
+    window.contentMinSize = NSSize(width: 480, height: 400)
+    window.isReleasedWhenClosed = false
+    window.delegate = self
+    let buttonLayout = WindowButtonLayout(window: window)
+    self.buttonLayout = buttonLayout
+
     let configuration = WKWebViewConfiguration()
     // The default store persists, so conversations (kept in the page's
     // IndexedDB) survive closing the window and relaunching the app.
     configuration.websiteDataStore = .default()
     configuration.preferences.isElementFullscreenEnabled = true
+    let contentController = configuration.userContentController
+    contentController.addUserScript(WKUserScript(
+      source: ChatTitlebar.script(
+        metrics: buttonLayout?.metrics ?? ChatTitlebar.Metrics(x: 80, height: ChatTitlebar.height)),
+      injectionTime: .atDocumentStart,
+      forMainFrameOnly: true
+    ))
+    // Retained by the content controller until `windowWillClose` removes it.
+    contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
-    let webView = WKWebView(frame: .zero, configuration: configuration)
+    let webView = ChatWebView(frame: .zero, configuration: configuration)
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = true
@@ -67,24 +114,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       webView.isInspectable = true
     #endif
 
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-    window.title = "Chat"
     window.contentView = webView
-    window.contentMinSize = NSSize(width: 480, height: 400)
-    window.isReleasedWhenClosed = false
-    window.delegate = self
     window.center()
-    // Remembers size and position across openings and launches; set after
-    // `center()` so a saved frame wins over the default placement.
-    window.setFrameAutosaveName("ChatWindow")
 
     // The page names the conversation in its title; fall back to the app's
-    // name while it loads.
+    // name while it loads. Hidden while the page has the title bar, but still
+    // what the Window menu, Mission Control and the Dock show.
     titleObservation = webView.observe(\.title, options: [.new]) { [weak window] webView, _ in
       MainActor.assumeIsolated {
         let title = webView.title ?? ""
@@ -94,7 +129,35 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     self.webView = webView
     self.window = window
+    setTitlebarOverlaid(Self.lastPageOverlaid)
+    // The saved frame goes on last, once the title bar style is settled, and
+    // wins over the centered default. Autosave keeps it current as the window
+    // moves and resizes; `windowWillClose` saves the final frame too.
+    window.setFrameUsingName(Self.frameName)
+    window.setFrameAutosaveName(Self.frameName)
     return webView
+  }
+
+  /// Gives the title bar to the page, or takes it back.
+  private func setTitlebarOverlaid(_ overlaid: Bool) {
+    guard let window, let webView else { return }
+    if overlaid {
+      window.styleMask.insert(.fullSizeContentView)
+    } else {
+      window.styleMask.remove(.fullSizeContentView)
+    }
+    window.titlebarAppearsTransparent = overlaid
+    window.titleVisibility = overlaid ? .hidden : .visible
+    webView.isTitlebarOverlaid = overlaid
+    buttonLayout?.isOverlaid = overlaid
+    updateTitlebarMetrics()
+  }
+
+  /// Hands the page the title bar's current geometry -- the window buttons
+  /// leave it in full screen.
+  private func updateTitlebarMetrics() {
+    guard let webView, let metrics = buttonLayout?.metrics else { return }
+    webView.evaluateJavaScript("window.__llamaChatWindow?.setTitlebar(\(metrics.javaScriptArguments))")
   }
 
   /// Whether `url` is the WebUI itself -- the server's origin on loopback --
@@ -111,17 +174,63 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
   // MARK: - NSWindowDelegate
 
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    updateTitlebarMetrics()
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    buttonLayout?.apply()
+    updateTitlebarMetrics()
+  }
+
   func windowWillClose(_ notification: Notification) {
+    // Autosave can miss the last change -- a window filled to the screen
+    // from the green button was coming back at its earlier size -- so the
+    // frame it closes at is saved here as well. Not a full screen one, which
+    // would come back as a normal window the size of the screen; autosave
+    // still holds the frame from before full screen.
+    if let window, !window.styleMask.contains(.fullScreen) {
+      window.saveFrame(usingName: Self.frameName)
+    }
     // Tear the page down rather than keep it alive hidden: a running chat
     // would otherwise keep streaming (and the web content process keep its
     // memory) with no window to show it. History lives in the page's storage,
     // so the next open picks up where this one left off.
     titleObservation = nil
+    webView?.configuration.userContentController.removeScriptMessageHandler(
+      forName: ChatTitlebar.messageHandlerName)
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
     webView = nil
     window = nil
+    buttonLayout = nil
+    needsReload = false
     DockIcon.hide(for: .chat)
+  }
+}
+
+// MARK: - WKScriptMessageHandler
+
+extension ChatWindowController: WKScriptMessageHandler {
+  /// Messages from `ChatTitlebar.script`.
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard message.frameInfo.isMainFrame, message.webView === webView,
+      let body = message.body as? [String: Any], let type = body["type"] as? String
+    else { return }
+    switch type {
+    case "overlay":
+      guard let supported = body["supported"] as? Bool else { return }
+      Self.lastPageOverlaid = supported
+      if supported != webView?.isTitlebarOverlaid {
+        setTitlebarOverlaid(supported)
+      }
+    case "drag":
+      webView?.isOverDragArea = body["draggable"] as? Bool ?? false
+    default:
+      break
+    }
   }
 }
 
@@ -171,6 +280,35 @@ extension ChatWindowController: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
     download.delegate = self
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    needsReload = false
+  }
+
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
+  ) {
+    pageDidFail(error)
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    pageDidFail(error)
+  }
+
+  /// A page that couldn't load gets loaded again on the next Open chat, and
+  /// the standard title bar meanwhile: WebKit's error page has no layout to
+  /// put under the window buttons. Not for navigations cut short on purpose
+  /// -- a new load replacing this one, a link handed to the browser, a
+  /// download -- which leave the page as it was.
+  private func pageDidFail(_ error: Error) {
+    let error = error as NSError
+    let isCancelled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
+    let isPolicyChange = error.domain == WKError.errorDomain && error.code == 102  // frame load interrupted
+    guard !isCancelled, !isPolicyChange else { return }
+    Self.logger.error("Chat page failed to load: \(error.localizedDescription, privacy: .public)")
+    needsReload = true
+    setTitlebarOverlaid(false)
   }
 
   /// A crashed or jettisoned web content process leaves a blank window;
