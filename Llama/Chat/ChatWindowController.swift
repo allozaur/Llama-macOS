@@ -31,6 +31,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   /// Set when the page failed to load (the server still starting, say), so
   /// the next Open chat loads it again instead of only showing the error.
   private var needsReload = false
+  /// Records the microphone for the page (see `ChatMicrophone`).
+  private var microphone: ChatMicrophone?
 
   /// The host every in-window WebUI URL is rewritten to.
   private static let host = "localhost"
@@ -105,6 +107,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     // IndexedDB) survive closing the window and relaunching the app.
     configuration.websiteDataStore = .default()
     configuration.preferences.isElementFullscreenEnabled = true
+    // The microphone's audio context starts once the app's recording is
+    // ready, after the click that asked for it has passed.
+    configuration.mediaTypesRequiringUserActionForPlayback = []
     let contentController = configuration.userContentController
     contentController.addUserScript(WKUserScript(
       source: ChatTitlebar.script(
@@ -112,10 +117,16 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       injectionTime: .atDocumentStart,
       forMainFrameOnly: true
     ))
+    contentController.addUserScript(WKUserScript(
+      source: ChatMicrophone.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     // Retained by the content controller until `windowWillClose` removes it.
     contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
     let webView = ChatWebView(frame: .zero, configuration: configuration)
+    let microphone = ChatMicrophone(webView: webView)
+    contentController.addScriptMessageHandler(
+      microphone, contentWorld: .page, name: ChatMicrophone.messageHandlerName)
+    self.microphone = microphone
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = true
@@ -226,6 +237,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     titleObservation = nil
     webView?.configuration.userContentController.removeScriptMessageHandler(
       forName: ChatTitlebar.messageHandlerName)
+    webView?.configuration.userContentController.removeScriptMessageHandler(
+      forName: ChatMicrophone.messageHandlerName, contentWorld: .page)
+    microphone?.stop()
+    microphone = nil
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
     webView = nil
@@ -344,7 +359,14 @@ extension ChatWindowController: WKNavigationDelegate {
 
   /// A crashed or jettisoned web content process leaves a blank window;
   /// reloading brings the chat back.
+  /// A new page has none of the old one's tracks, so nothing would stop
+  /// their recording.
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    microphone?.stop()
+  }
+
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    microphone?.stop()
     Self.logger.error("Chat web content process terminated; reloading")
     webView.reload()
   }
