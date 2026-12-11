@@ -255,7 +255,6 @@ final class WindowButtonLayout {
   private let spacing: CGFloat
   private var observers: [NSObjectProtocol] = []
   private var isApplying = false
-  private var isScheduled = false
 
   /// Whether the buttons sit in the page's title bar or AppKit's own.
   var isOverlaid = false {
@@ -279,12 +278,16 @@ final class WindowButtonLayout {
     buttonSize = buttons[0].frame.size
     spacing = buttons[1].frame.minX - buttons[0].frame.minX
 
+    // No queue: the block runs right as AppKit moves a view, inside its
+    // layout pass, so the buttons are back before the window draws. Put on
+    // the main queue instead, it ran a pass later, and each resize drew a
+    // frame with the buttons where AppKit had them -- a visible jump.
     for view in [container] + buttons {
       view.postsFrameChangedNotifications = true
       observers.append(NotificationCenter.default.addObserver(
-        forName: NSView.frameDidChangeNotification, object: view, queue: .main
+        forName: NSView.frameDidChangeNotification, object: view, queue: nil
       ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.scheduleApply() }
+        MainActor.assumeIsolated { self?.apply() }
       })
     }
   }
@@ -305,18 +308,8 @@ final class WindowButtonLayout {
     return ChatTitlebar.Metrics(x: zoomMaxX + ChatTitlebar.gapAfterButtons, height: ChatTitlebar.height)
   }
 
-  /// After AppKit's own layout pass, which would otherwise undo ours.
-  private func scheduleApply() {
-    guard !isApplying, !isScheduled else { return }
-    isScheduled = true
-    DispatchQueue.main.async { [weak self] in
-      self?.isScheduled = false
-      self?.apply()
-    }
-  }
-
   func apply() {
-    guard isOverlaid, let window, !window.styleMask.contains(.fullScreen) else { return }
+    guard !isApplying, isOverlaid, let window, !window.styleMask.contains(.fullScreen) else { return }
     let origins = buttons.indices.map { index in
       NSPoint(
         x: ChatTitlebar.buttonInset - buttonSize.width / 2 + CGFloat(index) * spacing,
