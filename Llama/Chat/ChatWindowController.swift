@@ -353,6 +353,18 @@ extension ChatWindowController: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension ChatWindowController: WKUIDelegate {
+  /// The microphone, for talking to a model: granted to the WebUI's own
+  /// origin without WebKit asking again (macOS asks once, for the app), and
+  /// left to WebKit's prompt for anything else, the camera included.
+  func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+  ) {
+    let isOwnOrigin = origin.host == Self.host && origin.port == LlamaServer.port
+    decisionHandler(isOwnOrigin && type == .microphone ? .grant : .prompt)
+  }
+
   /// `target="_blank"` links and `window.open`: there are no tabs here, so
   /// they go to the browser.
   func webView(
