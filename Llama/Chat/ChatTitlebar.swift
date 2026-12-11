@@ -52,7 +52,9 @@ enum ChatTitlebar {
   /// the page has the layout, and `{type: "drag", draggable}` whenever the
   /// pointer moves between the strip's bare background, which drags the
   /// window, and anything that takes clicks: the page's `.titlebar-start`
-  /// controls, a dialog or menu open over the strip, any other control.
+  /// controls, a dialog or menu open over the strip, any other control. And
+  /// `{type: "background", rgb}` with the page's background color, on load
+  /// and whenever the theme changes, for the window to open in next time.
   static func script(metrics: Metrics) -> String {
     """
     (() => {
@@ -157,6 +159,32 @@ enum ChatTitlebar {
             if (!supported) post({ type: 'overlay', supported: false });
           }
         }, 200);
+      });
+
+      // The page's background, as 0-255 RGB: drawn onto a pixel, since the
+      // computed style may be in any color space (Tailwind's are oklch).
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const toRGBA = (color) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data];
+      };
+      let lastBackground = '';
+      const reportBackground = () => {
+        let rgba = toRGBA(getComputedStyle(document.body).backgroundColor);
+        if (rgba[3] === 0) rgba = toRGBA(getComputedStyle(document.documentElement).backgroundColor);
+        const key = rgba.join();
+        if (rgba[3] === 0 || key === lastBackground) return;
+        lastBackground = key;
+        post({ type: 'background', rgb: rgba.slice(0, 3) });
+      };
+      window.addEventListener('load', () => {
+        reportBackground();
+        // themes switch with a class or attribute on the root, or follow the system
+        new MutationObserver(() => requestAnimationFrame(reportBackground))
+          .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => requestAnimationFrame(reportBackground));
       });
 
       // Called by the window when its title bar moves (entering full screen).
