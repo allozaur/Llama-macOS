@@ -13,4 +13,43 @@ enum ChatOpener {
       SafariWebApp.open(url)
     }
   }
+
+  /// Opens the WebUI as "Open chat" does, once the server answers: a click
+  /// that comes in while it is still starting would otherwise land on an
+  /// error page. Opens anyway if the server fails, so the click isn't lost.
+  static func openWhenServerReady() {
+    if let observer = pendingObserver {
+      NotificationCenter.default.removeObserver(observer)
+      pendingObserver = nil
+    }
+    guard !isServerSettled else {
+      openChat()
+      return
+    }
+    pendingObserver = NotificationCenter.default.addObserver(
+      forName: .LBServerStateDidChange, object: nil, queue: .main
+    ) { _ in
+      MainActor.assumeIsolated {
+        guard isServerSettled, let observer = pendingObserver else { return }
+        NotificationCenter.default.removeObserver(observer)
+        pendingObserver = nil
+        openChat()
+      }
+    }
+  }
+
+  private static var pendingObserver: NSObjectProtocol?
+
+  private static var isServerSettled: Bool {
+    switch LlamaServer.shared.state {
+    case .running, .error: true
+    case .idle, .loading: false
+    }
+  }
+
+  private static func openChat() {
+    if let url = LlamaServer.webuiComponents().url {
+      open(url)
+    }
+  }
 }

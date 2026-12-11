@@ -179,6 +179,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     logger.info("Llama startup complete")
   }
 
+  /// A click on Llama's Dock icon while it runs -- one kept in the Dock, or
+  /// the one a closed chat window left -- opens chat, as the menu's "Open
+  /// chat" does. With a window already showing (Settings, chat), AppKit
+  /// brings it forward instead. Launching Llama from the Dock opens nothing:
+  /// it starts in the menu bar, and only chat puts it in the Dock.
+  @MainActor
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    guard !hasVisibleWindows else { return true }
+    ChatOpener.openWhenServerReady()
+    return false
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     logger.info("Llama shutting down")
 
