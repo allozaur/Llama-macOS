@@ -33,6 +33,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var needsReload = false
   /// Records the microphone for the page (see `ChatMicrophone`).
   private var microphone: ChatMicrophone?
+  /// Sign-in popups the page has open (see `ChatPopupWindow`).
+  private var popups: [ChatPopupWindow] = []
 
   /// The host every in-window WebUI URL is rewritten to.
   private static let host = "localhost"
@@ -241,6 +243,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       forName: ChatMicrophone.messageHandlerName, contentWorld: .page)
     microphone?.stop()
     microphone = nil
+    popups.forEach { $0.close() }
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
     webView = nil
@@ -388,13 +391,24 @@ extension ChatWindowController: WKUIDelegate {
   }
 
   /// `target="_blank"` links and `window.open`: there are no tabs here, so
-  /// they go to the browser.
+  /// they go to the browser -- except a popup opened with a size, a sign-in
+  /// window, which has to stay in the chat's web session to hand its result
+  /// back (see `ChatPopupWindow`).
   func webView(
     _ webView: WKWebView,
     createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    if windowFeatures.width != nil || windowFeatures.height != nil {
+      let popup = ChatPopupWindow(
+        configuration: configuration, features: windowFeatures, over: window
+      ) { [weak self] closed in
+        self?.popups.removeAll { $0 === closed }
+      }
+      popups.append(popup)
+      return popup.webView
+    }
     if let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https" {
       Self.openExternally(url)
     }
