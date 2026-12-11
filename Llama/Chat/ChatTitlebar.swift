@@ -255,6 +255,8 @@ final class WindowButtonLayout {
   private let spacing: CGFloat
   private var observers: [NSObjectProtocol] = []
   private var isApplying = false
+  /// Set when AppKit moves a view while `apply` is moving the others.
+  private var needsAnotherPass = false
 
   /// Whether the buttons sit in the page's title bar or AppKit's own.
   var isOverlaid = false {
@@ -308,8 +310,27 @@ final class WindowButtonLayout {
     return ChatTitlebar.Metrics(x: zoomMaxX + ChatTitlebar.gapAfterButtons, height: ChatTitlebar.height)
   }
 
+  /// Puts the container and the buttons where they belong. AppKit can move
+  /// one button while this moves another (the zoom button, laid out again
+  /// when its neighbors move), so a move during a pass asks for another one;
+  /// a few settle it, and whatever is still off is put back a turn later.
   func apply() {
-    guard !isApplying, isOverlaid, let window, !window.styleMask.contains(.fullScreen) else { return }
+    guard !isApplying else {
+      needsAnotherPass = true
+      return
+    }
+    isApplying = true
+    defer { isApplying = false }
+    for _ in 0..<4 {
+      needsAnotherPass = false
+      applyOnce()
+      guard needsAnotherPass else { return }
+    }
+    DispatchQueue.main.async { [weak self] in self?.apply() }
+  }
+
+  private func applyOnce() {
+    guard isOverlaid, let window, !window.styleMask.contains(.fullScreen) else { return }
     let origins = buttons.indices.map { index in
       NSPoint(
         x: ChatTitlebar.buttonInset - buttonSize.width / 2 + CGFloat(index) * spacing,
@@ -321,8 +342,6 @@ final class WindowButtonLayout {
     let isButtonOff = zip(buttons, origins).contains { $0.frame.origin != $1 }
     guard isContainerOff || isButtonOff else { return }
 
-    isApplying = true
-    defer { isApplying = false }
     if isContainerOff { container.frame = frame }
     for (button, origin) in zip(buttons, origins) where button.frame.origin != origin {
       button.setFrameOrigin(origin)
