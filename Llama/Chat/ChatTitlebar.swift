@@ -257,6 +257,7 @@ final class WindowButtonLayout {
   private var isApplying = false
   /// Set when AppKit moves a view while `apply` is moving the others.
   private var needsAnotherPass = false
+  private var isFollowUpScheduled = false
 
   /// Whether the buttons sit in the page's title bar or AppKit's own.
   var isOverlaid = false {
@@ -283,13 +284,18 @@ final class WindowButtonLayout {
     // No queue: the block runs right as AppKit moves a view, inside its
     // layout pass, so the buttons are back before the window draws. Put on
     // the main queue instead, it ran a pass later, and each resize drew a
-    // frame with the buttons where AppKit had them -- a visible jump.
+    // frame with the buttons where AppKit had them -- a visible jump. A
+    // follow-up a turn later still checks them, for a move AppKit makes
+    // after the notification (it left the zoom button out of line).
     for view in [container] + buttons {
       view.postsFrameChangedNotifications = true
       observers.append(NotificationCenter.default.addObserver(
         forName: NSView.frameDidChangeNotification, object: view, queue: nil
       ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.apply() }
+        MainActor.assumeIsolated {
+          self?.apply()
+          self?.scheduleFollowUp()
+        }
       })
     }
   }
@@ -326,7 +332,18 @@ final class WindowButtonLayout {
       applyOnce()
       guard needsAnotherPass else { return }
     }
-    DispatchQueue.main.async { [weak self] in self?.apply() }
+    scheduleFollowUp()
+  }
+
+  /// One more pass a turn later, once AppKit's layout has finished; does
+  /// nothing when everything is already in place.
+  private func scheduleFollowUp() {
+    guard !isFollowUpScheduled else { return }
+    isFollowUpScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      self?.isFollowUpScheduled = false
+      self?.apply()
+    }
   }
 
   private func applyOnce() {

@@ -196,6 +196,20 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     updateTitlebarMetrics()
   }
 
+  // AppKit lays the title bar out again at these too, sometimes without a
+  // frame change the button layout hears of.
+  func windowDidEndLiveResize(_ notification: Notification) {
+    buttonLayout?.apply()
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    buttonLayout?.apply()
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    buttonLayout?.apply()
+  }
+
   func windowWillClose(_ notification: Notification) {
     // Autosave can miss the last change -- a window filled to the screen
     // from the green button was coming back at its earlier size -- so the
