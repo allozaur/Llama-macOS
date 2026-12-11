@@ -209,9 +209,8 @@ final class GlobalInputController {
     }
 
     logger.info("Dispatching captured prompt to \(url.absoluteString, privacy: .public)")
-    // The installed web app when there is one, otherwise the default browser
-    // (async open inside `SafariWebApp`), matching the menu's chat rows.
-    SafariWebApp.open(url)
+    // Wherever chat opens (see `ChatOpener`), matching the menu's chat rows.
+    ChatOpener.open(url)
   }
 
   /// Installed models the panel can chat with. Decision and embedding models

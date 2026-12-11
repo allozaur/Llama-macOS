@@ -202,14 +202,15 @@ extension AppDelegate: SPUStandardUserDriverDelegate {
     _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
   ) {
     // Always show in dock when update dialog will appear
-    NSApp.setActivationPolicy(.regular)
+    // Sparkle's user driver runs on the main thread.
+    MainActor.assumeIsolated { DockIcon.show(for: .update) }
   }
 
   // Called when the update process is completely finished (installed, skipped, or dismissed).
   // We use this to return the app to menu bar mode.
   func standardUserDriverWillFinishUpdateSession() {
-    // Return to menu bar mode
-    NSApp.setActivationPolicy(.accessory)
+    // Return to menu bar mode, unless another window still needs the icon
+    MainActor.assumeIsolated { DockIcon.hide(for: .update) }
   }
 }
 
