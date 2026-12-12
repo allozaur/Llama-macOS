@@ -864,11 +864,10 @@ struct SettingsView: View {
       // is reached, and it's the one setting here anyone who chats may want.
       Section {
         SettingRow(
-          title: "Open chat in app",
-          description:
-            "Opens chat in a Llama window instead of your browser. Llama shows in the Dock while it's open."
+          title: "Open chat in browser",
+          description: "Opens chat in your browser instead of a Llama window."
         ) {
-          Toggle("", isOn: binding({ UserSettings.openChatInApp }, { UserSettings.openChatInApp = $0 }))
+          Toggle("", isOn: binding({ UserSettings.openChatInBrowser }, { UserSettings.openChatInBrowser = $0 }))
             .labelsHidden()
         }
       }

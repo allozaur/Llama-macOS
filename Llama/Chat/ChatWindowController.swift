@@ -2,8 +2,8 @@ import AppKit
 import WebKit
 import os.log
 
-/// The WebUI in a Llama window, for people who'd rather chat in the app than
-/// in a browser tab (`UserSettings.openChatInApp`).
+/// The WebUI in a Llama window, where chat opens unless the user would
+/// rather have a browser tab (`UserSettings.openChatInBrowser`).
 ///
 /// Like Settings, the window puts Llama in the Dock and the Cmd-Tab switcher
 /// while it's open and takes it back out when it closes (see `DockIcon`).
