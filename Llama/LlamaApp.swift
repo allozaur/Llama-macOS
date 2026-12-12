@@ -188,11 +188,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     logger.info("Llama startup complete")
   }
 
+  /// The argument an app that starts Llama for its server passes (Llama
+  /// Code does), so the launch opens nothing: it reaches Llama as the same
+  /// open-application event a click on its icon sends.
+  static let launchedForServerArgument = "--launched-for-server"
+
   /// Whether this launch is the user's: an open-application event that isn't
-  /// a login item starting at login. Read in
-  /// `applicationDidFinishLaunching`, while that event is still current.
+  /// a login item starting at login, nor another app starting Llama for its
+  /// server. Read in `applicationDidFinishLaunching`, while that event is
+  /// still current.
   private static var isOpenedByHand: Bool {
-    guard let event = NSAppleEventManager.shared().currentAppleEvent,
+    guard !CommandLine.arguments.contains(launchedForServerArgument),
+      let event = NSAppleEventManager.shared().currentAppleEvent,
       event.eventClass == AEEventClass(kCoreEventClass),
       event.eventID == AEEventID(kAEOpenApplication)
     else { return false }
