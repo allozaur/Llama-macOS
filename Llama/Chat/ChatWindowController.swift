@@ -203,7 +203,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   /// Tells the window whether the page is busy: a request other than a GET, or a GET to the
   /// server's `/v1/` routes (a reply rejoined after a drop), in flight, a stream until its body
   /// ends. Quiet for a few seconds counts as idle, so the gap between a reply and the tool call it
-  /// asks for doesn't.
+  /// asks for doesn't, and so does nothing while the form shows its Stop button: a run waiting on
+  /// a permission prompt has nothing in flight.
   private static let activityScript = """
     (() => {
       const handler = window.webkit?.messageHandlers?.\(ChatTitlebar.messageHandlerName);
@@ -213,6 +214,16 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       let running = 0;
       let busy = false;
       let quiet;
+      const isRunShown = () =>
+        [...document.querySelectorAll('button .sr-only')].some((label) => label.textContent === 'Stop');
+      const settle = () => {
+        if (running > 0) return;
+        if (isRunShown()) {
+          quiet = setTimeout(settle, 2000);
+        } else {
+          report(false);
+        }
+      };
       const report = (value) => {
         if (value === busy) return;
         busy = value;
@@ -233,7 +244,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         const finish = () => {
           if (finished) return;
           finished = true;
-          if (--running === 0) quiet = setTimeout(() => report(false), quietMs);
+          if (--running === 0) quiet = setTimeout(settle, quietMs);
         };
         (init?.signal ?? (input instanceof Request ? input.signal : null))?.addEventListener('abort', finish);
         return nativeFetch.apply(this, arguments).then(
