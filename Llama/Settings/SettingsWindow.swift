@@ -83,7 +83,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     // Show window and activate app
-    NSApp.setActivationPolicy(.regular)
+    DockIcon.show(for: .settings)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
@@ -107,7 +107,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
-    NSApp.setActivationPolicy(.accessory)
+    DockIcon.hide(for: .settings)
   }
 }
 
@@ -856,9 +856,23 @@ struct SettingsView: View {
   /// serves: what models are allowed to do in it, and how to summon it.
   private var chatForm: some View {
     Form {
-      // Settings are ordered by how many people need them: the quick prompt
-      // is for anyone who chats in the built-in UI, the custom web app for
-      // people building their own chat, and agent mode for fewer still.
+      // Settings are ordered by how many people need them: where chat opens
+      // and the quick prompt are for anyone who chats in the built-in UI, the
+      // custom web app for people building their own chat, and agent mode for
+      // fewer still.
+
+      // Where chat opens. First: it decides how everything else on this tab
+      // is reached, and it's the one setting here anyone who chats may want.
+      Section {
+        SettingRow(
+          title: "Open chat in app",
+          description:
+            "Opens chat in a Llama window instead of your browser. Llama shows in the Dock while it's open."
+        ) {
+          Toggle("", isOn: binding({ UserSettings.openChatInApp }, { UserSettings.openChatInApp = $0 }))
+            .labelsHidden()
+        }
+      }
 
       // Global-input shortcut section. It belongs here rather than in General:
       // the panel it opens only hands the prompt off to the web UI, so the

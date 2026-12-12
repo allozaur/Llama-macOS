@@ -55,6 +55,7 @@ enum UserSettings {
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
+    static let openChatInApp = "openChatInApp"
   }
 
   private static let defaults = UserDefaults.standard
@@ -337,6 +338,24 @@ enum UserSettings {
     }
     set {
       updateSetting(newValue, current: sleepIdleTime, key: Keys.sleepIdleTime) { $0.rawValue }
+    }
+  }
+
+  // MARK: - Chat Window
+
+  /// Whether chat links (the menu's Open chat and Chat with model rows, the
+  /// quick prompt) open in a Llama window instead of the browser or the
+  /// installed Safari web app. Off by default: the browser is what people
+  /// expect from a menu bar app, and the window puts Llama in the Dock while
+  /// it's open. Nothing about the server depends on it, so unlike most
+  /// settings here it posts no change notification -- that would restart the
+  /// server for nothing.
+  static var openChatInApp: Bool {
+    get {
+      defaults.bool(forKey: Keys.openChatInApp)
+    }
+    set {
+      defaults.set(newValue, forKey: Keys.openChatInApp)
     }
   }
 

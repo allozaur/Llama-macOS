@@ -64,6 +64,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // Read first: the launch event is only current while launching.
+    let isOpenedByHand = Self.isOpenedByHand
     // Carry pre-rename (LlamaBarn) settings and staging files into the new
     // (Llama) identity. Must run before anything reads settings or scans the
     // cache below (ModelManager, the server, the menu).
@@ -170,6 +172,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // Drain any llama:// URLs that arrived during cold-launch before the rest
     // of the app was ready.
     didBootstrap = true
+    // Opened by hand -- from the Dock, Finder, Spotlight -- the menu opens,
+    // so the launch shows something: Llama has no window to bring up. Not on
+    // the first launch, which greets with a hint instead, nor when a link
+    // launched it, which opens its own UI.
+    if isOpenedByHand, pendingURLs.isEmpty, UserSettings.hasSeenWelcome {
+      menuController?.openMenu(after: 0.3)
+    }
     let queued = pendingURLs
     pendingURLs.removeAll()
     for url in queued {
@@ -177,6 +186,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     logger.info("Llama startup complete")
+  }
+
+  /// The argument an app that starts Llama for its server passes (Llama
+  /// Code does), so the launch opens nothing: it reaches Llama as the same
+  /// open-application event a click on its icon sends.
+  static let launchedForServerArgument = "--launched-for-server"
+
+  /// Whether this launch is the user's: an open-application event that isn't
+  /// a login item starting at login, nor another app starting Llama for its
+  /// server. Read in `applicationDidFinishLaunching`, while that event is
+  /// still current.
+  private static var isOpenedByHand: Bool {
+    guard !CommandLine.arguments.contains(launchedForServerArgument),
+      let event = NSAppleEventManager.shared().currentAppleEvent,
+      event.eventClass == AEEventClass(kCoreEventClass),
+      event.eventID == AEEventID(kAEOpenApplication)
+    else { return false }
+    let launchKind = event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
+    return launchKind != OSType(keyAELaunchedAsLogInItem)
+      && launchKind != OSType(keyAELaunchedAsServiceItem)
+  }
+
+  /// A click on Llama's Dock icon while it runs -- one kept in the Dock, or
+  /// the one a closed chat window left -- opens chat, as the menu's "Open
+  /// chat" does. With a window already showing (Settings, chat), AppKit
+  /// brings it forward instead. Launching Llama from the Dock opens nothing:
+  /// it starts in the menu bar, and only chat puts it in the Dock.
+  @MainActor
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    guard !hasVisibleWindows else { return true }
+    ChatOpener.openWhenServerReady()
+    return false
   }
 
   func applicationWillTerminate(_ notification: Notification) {
@@ -202,14 +243,15 @@ extension AppDelegate: SPUStandardUserDriverDelegate {
     _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
   ) {
     // Always show in dock when update dialog will appear
-    NSApp.setActivationPolicy(.regular)
+    // Sparkle's user driver runs on the main thread.
+    MainActor.assumeIsolated { DockIcon.show(for: .update) }
   }
 
   // Called when the update process is completely finished (installed, skipped, or dismissed).
   // We use this to return the app to menu bar mode.
   func standardUserDriverWillFinishUpdateSession() {
-    // Return to menu bar mode
-    NSApp.setActivationPolicy(.accessory)
+    // Return to menu bar mode, unless another window still needs the icon
+    MainActor.assumeIsolated { DockIcon.hide(for: .update) }
   }
 }
 
