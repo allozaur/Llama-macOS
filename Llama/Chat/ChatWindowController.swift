@@ -24,6 +24,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var window: NSWindow?
   private var webView: ChatWebView?
   private var titleObservation: NSKeyValueObservation?
+  private var urlObservation: NSKeyValueObservation?
   /// Keeps the window buttons placed for the title bar style.
   private var buttonLayout: WindowButtonLayout?
   /// Where each download in flight is being saved, to reveal it once done.
@@ -58,6 +59,11 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 
+  /// The route the window last showed, its path and `#` fragment, which a window opened on the
+  /// page's bare address goes back to: the app reopens where it was left. Saved as it changes, so a
+  /// quit or a crash keeps it too. A cache, like `lastPageOverlaid`.
+  private static let lastRouteKey = "chatWindowLastRoute"
+
   private static let titlebarOverlaidKey = "chatWindowTitlebarOverlaid"
   private static var lastPageOverlaid: Bool {
     get { UserDefaults.standard.bool(forKey: titlebarOverlaidKey) }
@@ -81,7 +87,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         webView.load(URLRequest(url: target))
       }
     } else {
-      makeWindow().load(URLRequest(url: target))
+      makeWindow().load(URLRequest(url: Self.restoringLastRoute(target)))
     }
 
     DockIcon.show(for: .chat)
@@ -153,6 +159,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       }
     }
 
+    urlObservation = webView.observe(\.url, options: [.new]) { webView, _ in
+      MainActor.assumeIsolated {
+        guard let url = webView.url, Self.isWebUI(url),
+          let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return }
+        UserDefaults.standard.set(
+          ["path": components.path, "fragment": components.fragment].compactMapValues { $0 },
+          forKey: Self.lastRouteKey)
+      }
+    }
+
     self.webView = webView
     self.window = window
     setTitlebarOverlaid(Self.lastPageOverlaid)
@@ -162,6 +179,18 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     window.setFrameUsingName(Self.frameName)
     window.setFrameAutosaveName(Self.frameName)
     return webView
+  }
+
+  /// `url`, or the route the window last showed when `url` is the page's bare address: a link that
+  /// names a page, a model or a prompt goes where it says.
+  private static func restoringLastRoute(_ url: URL) -> URL {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      components.query == nil, components.fragment == nil, ["", "/"].contains(components.path),
+      let route = UserDefaults.standard.dictionary(forKey: lastRouteKey) as? [String: String]
+    else { return url }
+    components.path = route["path"] ?? ""
+    components.fragment = route["fragment"]
+    return components.url ?? url
   }
 
   /// Gives the title bar to the page, or takes it back.
@@ -237,6 +266,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     // memory) with no window to show it. History lives in the page's storage,
     // so the next open picks up where this one left off.
     titleObservation = nil
+    urlObservation = nil
     webView?.configuration.userContentController.removeScriptMessageHandler(
       forName: ChatTitlebar.messageHandlerName)
     webView?.configuration.userContentController.removeScriptMessageHandler(
