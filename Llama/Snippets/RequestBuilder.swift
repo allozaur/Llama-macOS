@@ -30,10 +30,10 @@ enum RequestBuilder {
   ///
   /// Fetches from the page run cross-origin (a file URL's origin is opaque).
   /// They work only while the server's CORS default is in play, which reflects
-  /// any `Origin` including the `null` a file URL sends. Agent mode narrows
-  /// that to localhost origins (`--agent` implies `--cors-origins localhost`
-  /// upstream), which `null` isn't -- so with agent mode on the model list and
-  /// Send fail and the page says so. Copy is unaffected either way.
+  /// any `Origin` including the `null` a file URL sends. Where it's narrowed
+  /// to localhost origins (`--cors-origins localhost`, which some features
+  /// imply upstream), `null` doesn't pass, so the model list and Send fail and
+  /// the page says so. Copy is unaffected either way.
   @MainActor
   static func stagePage(modelId: String) -> URL? {
     guard let source = Bundle.main.url(forResource: "RequestBuilder", withExtension: "html"),

@@ -857,9 +857,8 @@ struct SettingsView: View {
   private var chatForm: some View {
     Form {
       // Settings are ordered by how many people need them: where chat opens
-      // and the quick prompt are for anyone who chats in the built-in UI, the
-      // custom web app for people building their own chat, and agent mode for
-      // fewer still.
+      // and the quick prompt are for anyone who chats in the built-in UI, and
+      // the custom web app for people building their own chat.
 
       // Where chat opens. First: it decides how everything else on this tab
       // is reached, and it's the one setting here anyone who chats may want.
@@ -947,23 +946,6 @@ struct SettingsView: View {
           }
         }
       }
-
-      // Agent mode section. Last in the tab: few people need it -- agents like
-      // Pi or OpenClaw bring their own tools -- and it's the one setting here
-      // that gives models access to the Mac.
-      Section {
-        SettingRow(
-          title: "Agent mode",
-          description:
-            "Lets models read and edit files and run commands on this Mac. Not needed for agents like Pi or OpenClaw, which bring their own tools.",
-          caution: agentModeCaution
-        ) {
-          // The setter posts the settings-change notification, which restarts
-          // the server with/without `--agent`.
-          Toggle("", isOn: binding({ UserSettings.agentMode }, { UserSettings.agentMode = $0 }))
-            .labelsHidden()
-        }
-      }
     }
     .formStyle(.grouped)
   }
@@ -973,8 +955,8 @@ struct SettingsView: View {
   ///
   /// The server hands out every file in the folder, dotfiles included, so
   /// network access widens who can read it. Shown whether or not a folder is
-  /// set, for the same reason as `agentModeCaution`: it's there to inform the
-  /// choice, so it has to be readable before it's made.
+  /// set: it's there to inform the choice, so it has to be readable before
+  /// it's made.
   private var customWebUICaution: String? {
     guard let who = networkAudience else { return nil }
     return "Network access is on, so \(who) could read every file in the chosen folder."
@@ -1140,17 +1122,8 @@ struct SettingsView: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-          // Only on the option that actually exposes the Mac, and only when
-          // agent mode makes that exposure mean file access rather than chat.
-          if option == .localNetwork, UserSettings.agentMode {
-            // "Would", not "gets": this shows on the option whether or not it's
-            // selected, so it has to be true of a choice not yet made.
-            SettingCaution(text: "Agent mode is on, so anyone who connects would get file access.")
-              .padding(.top, 2)
-          }
-
-          // Same idea for a custom web app: every file in its folder is served,
-          // so exposing the server exposes the folder.
+          // Only on the option that actually exposes the Mac: a custom web
+          // app's folder is served whole, so exposing the server exposes it.
           if option == .localNetwork, UserSettings.customWebUIDirectory != nil {
             SettingCaution(text: "A custom web app is set, so anyone who connects could read every file in its folder.")
               .padding(.top, 2)
@@ -1166,31 +1139,13 @@ struct SettingsView: View {
     .opacity(disabled ? 0.5 : 1)
   }
 
-  /// Whether the server is reachable by people other than this Mac's user, so
-  /// agent mode's powers are theirs too. Tailscale is deliberately excluded:
-  /// it reaches your own devices, which is who the capability was for.
+  /// Whether the server is reachable by people other than this Mac's user.
+  /// Tailscale is deliberately excluded: it reaches your own devices.
   private var exposedBeyondThisMac: Bool {
     switch UserSettings.networkAccess {
     case .localNetwork, .custom: return true
     case .off, .tailscale: return false
     }
-  }
-
-  /// The caution for the agent mode row, or nil when the server is reachable
-  /// only from this Mac.
-  ///
-  /// Deliberately not gated on `agentMode`: the point is to inform the
-  /// decision to turn it on, so it has to be readable before the click -- the
-  /// same reason the network access options describe themselves rather than
-  /// only the chosen one. "Could" rather than "can" is what lets one sentence
-  /// serve both states of the toggle.
-  ///
-  /// Both halves earn their place: naming the setting keeps the cause
-  /// attached, and naming the people is what makes it a warning rather than a
-  /// status line.
-  private var agentModeCaution: String? {
-    guard let who = networkAudience else { return nil }
-    return "Network access is on, so \(who) could do this too."
   }
 
   /// Who besides this Mac's user can reach the server, phrased to follow
