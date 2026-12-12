@@ -84,7 +84,7 @@ By default the server is reachable only from your Mac. "Allow network access" in
 
 `Tailscale` — binds the server to your Tailscale address. Your other devices reach it from anywhere, Tailscale authenticates and encrypts the connection, and the server stays invisible on whatever network you're on. This is the option to use on a laptop. Shown only when Tailscale is installed and signed in.
 
-`This network` — binds all interfaces (`0.0.0.0`), so anything on your current network can reach it. The server has no password, so use it only on a network you trust, and never together with agent mode on a network you don't own.
+`This network` — binds all interfaces (`0.0.0.0`), so anything on your current network can reach it. The server has no password, so use it only on a network you trust.
 
 ## Experimental settings
 
