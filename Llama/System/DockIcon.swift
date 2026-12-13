@@ -24,6 +24,8 @@ enum DockIcon {
   static func show(for reason: Reason) {
     reasons.insert(reason)
     generation += 1
+    // Undoes the hide that handed the front over when the last window closed.
+    if NSApp.isHidden { NSApp.unhide(nil) }
     NSApp.setActivationPolicy(.regular)
   }
 
@@ -32,13 +34,13 @@ enum DockIcon {
   /// Not straight away while Llama is the active app: an accessory app has no
   /// menu bar, so the menu bar would empty out until macOS picked another app,
   /// and the status items shift left and back as it does -- a visible jump.
-  /// So the app whose window is in front gets it first, as macOS would pick,
-  /// and the icon goes once that app is active.
+  /// So Llama hides first, as Cmd-H does, which hands the front to the next
+  /// app at once, and the icon goes once that app is active. Asking that app
+  /// to activate instead took half a second to land.
   static func hide(for reason: Reason) {
     reasons.remove(reason)
     guard reasons.isEmpty else { return }
-
-    guard NSApp.isActive, let app = appBehind(), app.activate() else {
+    guard NSApp.isActive else {
       NSApp.setActivationPolicy(.accessory)
       return
     }
@@ -58,28 +60,10 @@ enum DockIcon {
     ) { _ in
       MainActor.assumeIsolated { finish() }
     }
-    // In case the activation never reports back (the app hangs or quits).
+    // In case no app reports becoming active.
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
       MainActor.assumeIsolated { finish() }
     }
-  }
-
-  /// The app that owns the frontmost normal window other than Llama's, or
-  /// Finder, which owns the desktop, when there is none. Not the app that was
-  /// in front when the window opened: from the Dock, that was Llama itself.
-  private static func appBehind() -> NSRunningApplication? {
-    let own = ProcessInfo.processInfo.processIdentifier
-    let windows =
-      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [[String: Any]] ?? []
-    for window in windows {
-      guard window[kCGWindowLayer as String] as? Int == 0,
-        let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != own,
-        let app = NSRunningApplication(processIdentifier: pid),
-        app.activationPolicy == .regular, !app.isTerminated
-      else { continue }
-      return app
-    }
-    return NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+    NSApp.hide(nil)
   }
 }
