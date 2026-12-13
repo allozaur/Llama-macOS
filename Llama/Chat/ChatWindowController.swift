@@ -148,7 +148,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = true
-    webView.allowsMagnification = true
     #if DEBUG
       webView.isInspectable = true
     #endif
