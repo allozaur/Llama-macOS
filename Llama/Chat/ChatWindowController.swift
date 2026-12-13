@@ -5,9 +5,6 @@ import os.log
 /// The WebUI in a Llama window, where chat opens unless the user would
 /// rather have a browser tab (`UserSettings.openChatInBrowser`).
 ///
-/// Like Settings, the window puts Llama in the Dock and the Cmd-Tab switcher
-/// while it's open and takes it back out when it closes (see `DockIcon`).
-///
 /// It always loads the WebUI from loopback, whatever host the menu built the
 /// link for: the server answers there even when it's also exposed on the
 /// network, and a fixed origin keeps the chat history (IndexedDB, keyed by
@@ -95,7 +92,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       makeWindow().load(URLRequest(url: Self.restoringLastRoute(target)))
     }
 
-    DockIcon.show(for: .chat)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
@@ -375,7 +371,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     microphone?.stop()
     sender.orderOut(nil)
     isKeptForRun = true
-    DockIcon.hide(for: .chat)
     return false
   }
 
@@ -400,7 +395,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     needsReload = false
     isPageBusy = false
     isKeptForRun = false
-    DockIcon.hide(for: .chat)
   }
 }
 

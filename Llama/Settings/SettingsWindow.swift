@@ -83,7 +83,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     // Show window and activate app
-    DockIcon.show(for: .settings)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
@@ -104,10 +103,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
   func windowDidBecomeKey(_ notification: Notification) {
     settingsRefresh.bump()
-  }
-
-  func windowWillClose(_ notification: Notification) {
-    DockIcon.hide(for: .settings)
   }
 }
 
