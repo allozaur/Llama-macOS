@@ -115,6 +115,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     logger.info("Llama starting up")
 
+    // Configure app as menu bar only (removes from Dock)
+    NSApp.setActivationPolicy(.accessory)
+
     // Opt into launch-at-login by default on first launch (one-time; respects a
     // later opt-out in Settings).
     LaunchAtLogin.enableOnFirstLaunch()
@@ -210,7 +213,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
       && launchKind != OSType(keyAELaunchedAsServiceItem)
   }
 
-  /// A click on Llama's Dock icon while it runs opens chat, as the menu's "Open
+  /// A click on Llama's Dock icon while it runs -- one kept in the Dock, or
+  /// the one a closed chat window left -- opens chat, as the menu's "Open
   /// chat" does. With a window already showing (Settings, chat), AppKit
   /// brings it forward instead. A launch from the Dock is handled in
   /// `applicationDidFinishLaunching`.
@@ -236,6 +240,23 @@ extension AppDelegate: SPUStandardUserDriverDelegate {
   // This prevents intrusive modal dialogs and allows us to show dock badges instead.
   var supportsGentleScheduledUpdateReminders: Bool {
     true
+  }
+
+  // Called when Sparkle is about to show an update dialog.
+  // We use this to switch from menu bar mode to dock app mode so the dialog appears properly.
+  func standardUserDriverWillHandleShowingUpdate(
+    _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+  ) {
+    // Always show in dock when update dialog will appear
+    // Sparkle's user driver runs on the main thread.
+    MainActor.assumeIsolated { DockIcon.show(for: .update) }
+  }
+
+  // Called when the update process is completely finished (installed, skipped, or dismissed).
+  // We use this to return the app to menu bar mode.
+  func standardUserDriverWillFinishUpdateSession() {
+    // Return to menu bar mode, unless another window still needs the icon
+    MainActor.assumeIsolated { DockIcon.hide(for: .update) }
   }
 }
 
