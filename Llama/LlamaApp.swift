@@ -172,12 +172,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // Drain any llama:// URLs that arrived during cold-launch before the rest
     // of the app was ready.
     didBootstrap = true
-    // Opened by hand -- from the Dock, Finder, Spotlight -- the menu opens,
-    // so the launch shows something: Llama has no window to bring up. Not on
-    // the first launch, which greets with a hint instead, nor when a link
-    // launched it, which opens its own UI.
+    // Opened by hand -- from the Dock, Finder, Spotlight -- the launch shows
+    // something: the chat window, or the menu for someone who chats in the
+    // browser, rather than open a tab on every launch. Not on the first
+    // launch, which greets with a hint instead, nor when a link launched it,
+    // which opens its own UI.
     if isOpenedByHand, pendingURLs.isEmpty, UserSettings.hasSeenWelcome {
-      menuController?.openMenu(after: 0.3)
+      if UserSettings.openChatInBrowser {
+        menuController?.openMenu(after: 0.3)
+      } else {
+        ChatOpener.openWhenServerReady()
+      }
     }
     let queued = pendingURLs
     pendingURLs.removeAll()
@@ -211,8 +216,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   /// A click on Llama's Dock icon while it runs -- one kept in the Dock, or
   /// the one a closed chat window left -- opens chat, as the menu's "Open
   /// chat" does. With a window already showing (Settings, chat), AppKit
-  /// brings it forward instead. Launching Llama from the Dock opens nothing:
-  /// it starts in the menu bar, and only chat puts it in the Dock.
+  /// brings it forward instead. A launch from the Dock is handled in
+  /// `applicationDidFinishLaunching`.
   @MainActor
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
     guard !hasVisibleWindows else { return true }
