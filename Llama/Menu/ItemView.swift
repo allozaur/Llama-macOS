@@ -87,8 +87,7 @@ class ItemView: NSView {
     dismissMenu()
   }
 
-  /// Opens a WebUI link wherever chat opens (see `ChatOpener`) and closes the
-  /// menu.
+  /// Opens a WebUI link wherever chat opens and closes the menu.
   func openChat(_ url: URL) {
     ChatOpener.open(url)
     dismissMenu()

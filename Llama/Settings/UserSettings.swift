@@ -342,12 +342,7 @@ enum UserSettings {
 
   // MARK: - Chat Window
 
-  /// Whether chat links (the menu's Open chat and Chat with model rows, the
-  /// quick prompt) open in the browser or the installed Safari web app
-  /// instead of a Llama window. Off by default: the window keeps a running
-  /// chat going when it closes and reopens where it was left. Nothing about
-  /// the server depends on it, so unlike most settings here it posts no
-  /// change notification -- that would restart the server for nothing.
+  /// Posts no change notification, which would restart the server for nothing.
   static var openChatInBrowser: Bool {
     get {
       defaults.bool(forKey: Keys.openChatInBrowser)

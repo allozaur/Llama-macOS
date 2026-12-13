@@ -1,9 +1,6 @@
 import Foundation
 
-/// Where WebUI links go: the in-app chat window, or the installed Safari web
-/// app or the default browser (see `SafariWebApp`) when the user opted into
-/// that in Settings. Every chat link goes through here, so the setting
-/// covers the menu's chat rows and the quick prompt alike.
+/// Opens WebUI links in the chat window, or the browser if chosen in Settings.
 @MainActor
 enum ChatOpener {
   static func open(_ url: URL) {
@@ -14,9 +11,7 @@ enum ChatOpener {
     }
   }
 
-  /// Opens the WebUI as "Open chat" does, once the server answers: a click
-  /// that comes in while it is still starting would otherwise land on an
-  /// error page. Opens anyway if the server fails, so the click isn't lost.
+  /// Waits for a starting server, so the click doesn't land on an error page.
   static func openWhenServerReady() {
     if let observer = pendingObserver {
       NotificationCenter.default.removeObserver(observer)

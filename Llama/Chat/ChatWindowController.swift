@@ -2,19 +2,8 @@ import AppKit
 import WebKit
 import os.log
 
-/// The WebUI in a Llama window, where chat opens unless the user would
-/// rather have a browser tab (`UserSettings.openChatInBrowser`).
-///
-/// Like Settings, the window puts Llama in the Dock and the Cmd-Tab switcher
-/// while it's open and takes it back out when it closes (see `DockIcon`).
-///
-/// It always loads the WebUI from loopback, whatever host the menu built the
-/// link for: the server answers there even when it's also exposed on the
-/// network, and a fixed origin keeps the chat history (IndexedDB, keyed by
-/// origin) from splitting when network access is toggled.
-///
-/// A WebUI that supports it gets the window's title bar, as in a Chrome
-/// install (see `ChatTitlebar`); one that doesn't gets a standard title bar.
+/// The WebUI in a Llama window. Always loaded from loopback, so the chat history
+/// (IndexedDB, keyed by origin) doesn't split when network access is toggled.
 @MainActor
 final class ChatWindowController: NSObject, NSWindowDelegate {
   static let shared = ChatWindowController()
@@ -25,30 +14,21 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var webView: ChatWebView?
   private var titleObservation: NSKeyValueObservation?
   private var urlObservation: NSKeyValueObservation?
-  /// Keeps the window buttons placed for the title bar style.
   private var buttonLayout: WindowButtonLayout?
-  /// Where each download in flight is being saved, to reveal it once done.
   private var downloadDestinations: [ObjectIdentifier: URL] = [:]
-  /// Set when the page failed to load (the server still starting, say), so
-  /// the next Open chat loads it again instead of only showing the error.
+  /// The next Open chat reloads a page that failed to load.
   private var needsReload = false
-  /// Records the microphone for the page (see `ChatMicrophone`).
   private var microphone: ChatMicrophone?
-  /// Sign-in popups the page has open (see `ChatPopupWindow`).
   private var popups: [ChatPopupWindow] = []
-  /// Whether the page has a reply or a tool call in flight (see `activityScript`).
   private var isPageBusy = false
-  /// Set while the window is closed but its page is kept running, hidden, for a busy chat.
+  /// The window is closed, but its page runs on hidden until the chat is idle.
   private var isKeptForRun = false
 
-  /// The host every in-window WebUI URL is rewritten to.
   private static let host = "localhost"
 
-  /// The name the window's frame is saved under, across openings and launches.
   private static let frameName = "ChatWindow"
 
-  /// The last page's background color, which a new window fills with until its page draws,
-  /// instead of a white flash.
+  /// Fills a new window until its page draws, instead of a white flash.
   private static let pageBackgroundKey = "chatWindowPageBackground"
   private static var lastPageBackground: NSColor {
     guard let rgb = UserDefaults.standard.array(forKey: pageBackgroundKey) as? [Double], rgb.count == 3
@@ -56,9 +36,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 
-  /// Fills the window with the page's background, and gives it the page's light or dark
-  /// appearance: the window buttons are drawn for the window's appearance, and dark ones lose
-  /// their shape over a light page.
+  /// The window buttons follow the window's appearance, so it matches the page's.
   private static func applyPageBackground(to window: NSWindow) {
     let color = lastPageBackground
     window.backgroundColor = color
@@ -67,23 +45,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     window.appearance = NSAppearance(named: luminance > 0.5 ? .aqua : .darkAqua)
   }
 
-  /// The route the window last showed (path and `#` fragment), so the window reopens there.
   private static let lastRouteKey = "chatWindowLastRoute"
 
-  /// Whether the last page had the title bar layout, so the next window opens in that style.
   private static let titlebarOverlaidKey = "chatWindowTitlebarOverlaid"
   private static var lastPageOverlaid: Bool {
     get { UserDefaults.standard.bool(forKey: titlebarOverlaidKey) }
     set { UserDefaults.standard.set(newValue, forKey: titlebarOverlaidKey) }
   }
 
-  /// Shows `url` (a WebUI link) in the chat window, creating it if needed.
-  ///
-  /// Mirrors the Safari web app: a bare origin ("Open chat") brings an open
-  /// window forward on whatever it shows, while a link with a query (a model
-  /// to select, a captured prompt) navigates, so the WebUI reads the same
-  /// query a browser visit would. A page that failed to load is loaded again
-  /// either way, as a fresh browser tab would.
+  /// A bare origin brings an open window forward as it is; a link with a query navigates.
   func open(_ url: URL) {
     guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
     components.host = Self.host
@@ -104,7 +74,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   }
 
   private func makeWindow() -> WKWebView {
-    // The window comes first: the page's title bar script needs its metrics.
+    // First, as the title bar script needs its metrics.
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -119,12 +89,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     self.buttonLayout = buttonLayout
 
     let configuration = WKWebViewConfiguration()
-    // The default store persists, so conversations (kept in the page's
-    // IndexedDB) survive closing the window and relaunching the app.
     configuration.websiteDataStore = .default()
     configuration.preferences.isElementFullscreenEnabled = true
-    // The microphone's audio context starts once the app's recording is
-    // ready, after the click that asked for it has passed.
+    // The microphone's audio context starts after the click has passed.
     configuration.mediaTypesRequiringUserActionForPlayback = []
     let contentController = configuration.userContentController
     contentController.addUserScript(WKUserScript(
@@ -137,7 +104,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       source: ChatMicrophone.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     contentController.addUserScript(WKUserScript(
       source: Self.activityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-    // Retained by the content controller until `windowWillClose` removes it.
     contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
     let webView = ChatWebView(frame: .zero, configuration: configuration)
@@ -152,15 +118,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       webView.isInspectable = true
     #endif
 
-    // The window's color shows until the page draws, instead of white.
     webView.setValue(false, forKey: "drawsBackground")
     Self.applyPageBackground(to: window)
     window.contentView = webView
     window.center()
 
-    // The page names the conversation in its title; fall back to the app's
-    // name while it loads. Hidden while the page has the title bar, but still
-    // what the Window menu, Mission Control and the Dock show.
+    // Hidden with the page's title bar, but still shown in the Window menu and the Dock.
     titleObservation = webView.observe(\.title, options: [.new]) { [weak window] webView, _ in
       MainActor.assumeIsolated {
         let title = webView.title ?? ""
@@ -182,16 +145,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     self.webView = webView
     self.window = window
     setTitlebarOverlaid(Self.lastPageOverlaid)
-    // The saved frame goes on last, once the title bar style is settled, and
-    // wins over the centered default. Autosave keeps it current as the window
-    // moves and resizes; `windowWillClose` saves the final frame too.
+    // Last, once the title bar style is settled.
     window.setFrameUsingName(Self.frameName)
     window.setFrameAutosaveName(Self.frameName)
     return webView
   }
 
-  /// `url`, or the route the window last showed when `url` is the page's bare address: a link that
-  /// names a page, a model or a prompt goes where it says.
   private static func restoringLastRoute(_ url: URL) -> URL {
     guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
       components.query == nil, components.fragment == nil, ["", "/"].contains(components.path),
@@ -202,8 +161,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return components.url ?? url
   }
 
-  /// Tells the window whether a chat is running: the form shows its Stop button for the whole
-  /// run, tool calls and permission prompts included.
+  /// The form shows its Stop button for the whole run, tool calls and permission prompts included.
   private static let activityScript = """
     (() => {
       const handler = window.webkit?.messageHandlers?.\(ChatTitlebar.messageHandlerName);
@@ -219,7 +177,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     })();
     """
 
-  /// A closed window that was kept for a busy page goes for good once the page is idle.
   private func setPageBusy(_ busy: Bool) {
     isPageBusy = busy
     if !busy, isKeptForRun {
@@ -227,17 +184,13 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     }
   }
 
-  /// Saves the window's frame. Autosave can miss the last change -- a window filled to the screen
-  /// from the green button was coming back at its earlier size. Not a full screen one, which would
-  /// come back as a normal window the size of the screen; autosave still holds the frame from
-  /// before full screen.
+  /// Autosave can miss the last change, such as a zoom. A full screen frame isn't saved.
   private func saveFrame() {
     if let window, !window.styleMask.contains(.fullScreen) {
       window.saveFrame(usingName: Self.frameName)
     }
   }
 
-  /// Gives the title bar to the page, or takes it back.
   private func setTitlebarOverlaid(_ overlaid: Bool) {
     guard let window, let webView else { return }
     if overlaid {
@@ -252,47 +205,36 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     updateTitlebarMetrics()
   }
 
-  /// Hands the page the title bar's current geometry -- the window buttons
-  /// leave it in full screen.
   private func updateTitlebarMetrics() {
     guard let webView, let metrics = buttonLayout?.metrics else { return }
     webView.evaluateJavaScript("window.__llamaChatWindow?.setTitlebar(\(metrics.javaScriptArguments))")
   }
 
-  /// Whether `url` is the WebUI itself -- the server's origin on loopback --
-  /// as opposed to a link out of it, which belongs in the browser.
   private static func isWebUI(_ url: URL) -> Bool {
     guard url.scheme == "http", let host = url.host?.lowercased() else { return false }
     return ["localhost", "127.0.0.1", "::1"].contains(host) && url.port == LlamaServer.port
   }
 
   private static func openExternally(_ url: URL) {
-    // Async open: a cold browser start would otherwise block the main thread.
+    // Async, as a cold browser start would block the main thread.
     NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
   }
 
   // MARK: - NSWindowDelegate
 
-  // Full screen has no title bar for the page: it takes the browser's layout
-  // there, its logo and sidebar toggle where the window buttons were.
   func windowWillEnterFullScreen(_ notification: Notification) {
     buttonLayout?.isFullScreen = true
     updateTitlebarMetrics()
   }
 
-  // The toolbar comes back once the window is out of full screen: added while
-  // still in it, AppKit lays the title bar out for full screen and leaves
-  // the buttons at a plain title bar's place.
+  // Not in `windowWillExitFullScreen`: the toolbar added there leaves the buttons misplaced.
   func windowDidExitFullScreen(_ notification: Notification) {
     buttonLayout?.isFullScreen = false
     updateTitlebarMetrics()
-    // The buttons settle into the taller title bar on the next layout pass.
     DispatchQueue.main.async { [weak self] in self?.updateTitlebarMetrics() }
   }
 
-  /// Closing the window while the page is busy only hides it: a reply keeps generating on the
-  /// server either way, but the agent loop that runs its tool calls lives in the page. The page
-  /// goes once it's idle (`setPageBusy`), or comes back as it was with the next Open chat.
+  /// A busy page is only hidden: the agent loop that runs its tool calls lives in the page.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard isPageBusy else { return true }
     saveFrame()
@@ -305,8 +247,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
   func windowWillClose(_ notification: Notification) {
     saveFrame()
-    // An idle page goes rather than stay alive hidden, holding the web content process's memory.
-    // History lives in the page's storage, so the next open picks up where this one left off.
     titleObservation = nil
     urlObservation = nil
     webView?.configuration.userContentController.removeScriptMessageHandler(
@@ -331,7 +271,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 // MARK: - WKScriptMessageHandler
 
 extension ChatWindowController: WKScriptMessageHandler {
-  /// Messages from `ChatTitlebar.script`.
   func userContentController(
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
@@ -375,10 +314,7 @@ extension ChatWindowController: WKNavigationDelegate {
       decisionHandler(.allow)
       return
     }
-    // Links out of the WebUI (a model card, a source in a reply) open in the
-    // browser, the way they would from a browser tab with a new tab. Frames
-    // inside the page (an HTML preview) and in-page schemes (blob:, data:,
-    // about:) load in place.
+    // Links out of the WebUI open in the browser; frames and in-page schemes load in place.
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
     let isPageScheme = ["blob", "data", "about"].contains(url.scheme ?? "")
     if isMainFrame, !isPageScheme, !Self.isWebUI(url) {
@@ -394,8 +330,6 @@ extension ChatWindowController: WKNavigationDelegate {
     decidePolicyFor navigationResponse: WKNavigationResponse,
     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
   ) {
-    // Something the page links to but can't show (an exported conversation
-    // served as a file) is a download, as in a browser.
     decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
   }
 
@@ -409,8 +343,7 @@ extension ChatWindowController: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     needsReload = false
-    // A new page starts from the metrics its script was made with, from
-    // before the title bar was laid out.
+    // The script's metrics were taken before the title bar was laid out.
     updateTitlebarMetrics()
   }
 
@@ -424,11 +357,7 @@ extension ChatWindowController: WKNavigationDelegate {
     pageDidFail(error)
   }
 
-  /// A page that couldn't load gets loaded again on the next Open chat, and
-  /// the standard title bar meanwhile: WebKit's error page has no layout to
-  /// put under the window buttons. Not for navigations cut short on purpose
-  /// -- a new load replacing this one, a link handed to the browser, a
-  /// download -- which leave the page as it was.
+  /// WebKit's error page gets the standard title bar. Navigations cut short on purpose don't count.
   private func pageDidFail(_ error: Error) {
     let error = error as NSError
     let isCancelled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
@@ -439,13 +368,11 @@ extension ChatWindowController: WKNavigationDelegate {
     setTitlebarOverlaid(false)
   }
 
-  /// A new page has none of the old one's microphone tracks, so nothing would stop the recording.
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     microphone?.stop()
     setPageBusy(false)
   }
 
-  /// A crashed web content process leaves a blank window; reloading brings the chat back.
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     microphone?.stop()
     guard !isKeptForRun else { return setPageBusy(false) }
@@ -457,9 +384,7 @@ extension ChatWindowController: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension ChatWindowController: WKUIDelegate {
-  /// The microphone, for talking to a model: granted to the WebUI's own
-  /// origin without WebKit asking again (macOS asks once, for the app), and
-  /// left to WebKit's prompt for anything else, the camera included.
+  /// The WebUI's own microphone needs no WebKit prompt on top of macOS's.
   func webView(
     _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
@@ -469,10 +394,7 @@ extension ChatWindowController: WKUIDelegate {
     decisionHandler(isOwnOrigin && type == .microphone ? .grant : .prompt)
   }
 
-  /// `target="_blank"` links and `window.open`: there are no tabs here, so
-  /// they go to the browser -- except a popup opened with a size, a sign-in
-  /// window, which has to stay in the chat's web session to hand its result
-  /// back (see `ChatPopupWindow`).
+  /// New windows go to the browser, except a sized popup (a sign-in), which needs the page's session.
   func webView(
     _ webView: WKWebView,
     createWebViewWith configuration: WKWebViewConfiguration,
@@ -494,7 +416,6 @@ extension ChatWindowController: WKUIDelegate {
     return nil
   }
 
-  /// File attachments: the page's `<input type="file">`.
   func webView(
     _ webView: WKWebView,
     runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -518,8 +439,6 @@ extension ChatWindowController: WKUIDelegate {
 // MARK: - WKDownloadDelegate
 
 extension ChatWindowController: WKDownloadDelegate {
-  /// Saves to Downloads under the page's suggested name, numbered when taken,
-  /// as a browser would.
   func download(
     _ download: WKDownload,
     decideDestinationUsing response: URLResponse,

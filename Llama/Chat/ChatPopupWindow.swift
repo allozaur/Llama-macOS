@@ -1,14 +1,7 @@
 import AppKit
 import WebKit
 
-/// A popup the chat page opens with `window.open` and a size -- the sign-in
-/// window of an MCP server or Hugging Face -- shown in the app rather than
-/// the browser. The sign-in hands its result back on a `BroadcastChannel`
-/// from a callback page on the WebUI's origin, which only reaches the chat
-/// from the same web session: from the default browser it never arrived. So
-/// the popup gets a window here, on the configuration WebKit passes for it,
-/// which keeps the session and the opener; it closes when the page calls
-/// `window.close()`, as the callback does once it is done.
+/// A sign-in popup, kept in the page's web session so its `BroadcastChannel` result reaches the chat.
 @MainActor
 final class ChatPopupWindow: NSObject {
   let webView: WKWebView
@@ -72,8 +65,6 @@ extension ChatPopupWindow: WKUIDelegate {
     window.close()
   }
 
-  /// A sign-in page's own new windows (its terms, a help link) go to the
-  /// browser: one popup in the app is enough.
   func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
