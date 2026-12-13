@@ -340,8 +340,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
   // MARK: - NSWindowDelegate
 
-  func windowDidEnterFullScreen(_ notification: Notification) {
+  // Full screen has no title bar for the page: it takes the browser's layout
+  // there, its logo and sidebar toggle where the window buttons were.
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    buttonLayout?.isFullScreen = true
     updateTitlebarMetrics()
+  }
+
+  func windowWillExitFullScreen(_ notification: Notification) {
+    buttonLayout?.isFullScreen = false
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
