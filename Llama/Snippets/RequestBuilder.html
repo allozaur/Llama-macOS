@@ -440,14 +440,13 @@ async function loadModels() {
       reachable = true;
     } catch {}
     if (reachable) {
-      // The server is up and refusing us on CORS grounds. In practice there's
-      // one cause: agent mode makes the server reflect only localhost origins,
-      // and this page is opened from a file:// URL, whose origin is `null`.
-      // Naming the setting is the difference between a dead end and a fix.
+      // The server is up and refusing us on CORS grounds: something in its
+      // extra arguments narrowed its origins (`--cors-origins`, or a feature
+      // that implies it), and this page's file:// origin is `null`.
       document.getElementById("offlineTitle").textContent =
-        "Agent mode is blocking this page";
+        "The server is refusing this page";
       document.getElementById("offlineDetail").textContent =
-        "Turn it off to use Send and the real model list. The snippet still copies.";
+        "Its extra arguments limit which pages may call it, so Send and the real model list don't work here. The snippet still copies.";
     } else {
       document.getElementById("offlineTitle").textContent =
         "Can't reach the server";
