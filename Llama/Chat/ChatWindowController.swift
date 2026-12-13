@@ -44,15 +44,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   /// The name the window's frame is saved under, across openings and launches.
   private static let frameName = "ChatWindow"
 
-  /// Whether the last page shown had the title bar layout, so the next window
-  /// opens in that style straight away instead of switching once the page
-  /// has loaded. Off until a page has said so: a standard title bar is right
-  /// for any page, while the window buttons would sit over one without the
-  /// layout. A cache, not a preference, so it lives here rather than in
-  /// `UserSettings`.
-  /// The last page's background color, which a new window fills with until
-  /// its page draws: an empty web view would otherwise paint white, which
-  /// flashed before a dark WebUI came in. A cache, like `lastPageOverlaid`.
+  /// The last page's background color, which a new window fills with until its page draws,
+  /// instead of a white flash.
   private static let pageBackgroundKey = "chatWindowPageBackground"
   private static var lastPageBackground: NSColor {
     guard let rgb = UserDefaults.standard.array(forKey: pageBackgroundKey) as? [Double], rgb.count == 3
@@ -60,11 +53,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 
-  /// The route the window last showed, its path and `#` fragment, which a window opened on the
-  /// page's bare address goes back to: the app reopens where it was left. Saved as it changes, so a
-  /// quit or a crash keeps it too. A cache, like `lastPageOverlaid`.
+  /// The route the window last showed (path and `#` fragment), so the window reopens there.
   private static let lastRouteKey = "chatWindowLastRoute"
 
+  /// Whether the last page had the title bar layout, so the next window opens in that style.
   private static let titlebarOverlaidKey = "chatWindowTitlebarOverlaid"
   private static var lastPageOverlaid: Bool {
     get { UserDefaults.standard.bool(forKey: titlebarOverlaidKey) }
@@ -196,93 +188,20 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return components.url ?? url
   }
 
-  /// Tells the window whether the page is busy: a request other than a GET, or a GET to the
-  /// server's `/v1/` routes (a reply rejoined after a drop), in flight, a stream until its body
-  /// ends. Quiet for a few seconds counts as idle, so the gap between a reply and the tool call it
-  /// asks for doesn't, and so does nothing while the form shows its Stop button: a run waiting on
-  /// a permission prompt has nothing in flight.
+  /// Tells the window whether a chat is running: the form shows its Stop button for the whole
+  /// run, tool calls and permission prompts included.
   private static let activityScript = """
     (() => {
       const handler = window.webkit?.messageHandlers?.\(ChatTitlebar.messageHandlerName);
       if (!handler) return;
-      const quietMs = 5000;
-      const nativeFetch = window.fetch;
-      let running = 0;
-      let busy = false;
-      let quiet;
-      const isRunShown = () =>
+      const isRunning = () =>
         [...document.querySelectorAll('button .sr-only')].some((label) => label.textContent === 'Stop');
-      const settle = () => {
-        if (running > 0) return;
-        if (isRunShown()) {
-          quiet = setTimeout(settle, 2000);
-        } else {
-          report(false);
-        }
-      };
-      const report = (value) => {
-        if (value === busy) return;
-        busy = value;
+      let busy = false;
+      setInterval(() => {
+        if (isRunning() === busy) return;
+        busy = !busy;
         handler.postMessage({ type: 'busy', busy });
-      };
-      const isTracked = (input, init) => {
-        const request = input instanceof Request ? input : null;
-        if ((init?.method ?? request?.method ?? 'GET').toUpperCase() !== 'GET') return true;
-        const url = new URL(request ? request.url : String(input), location.href);
-        return url.origin === location.origin && url.pathname.startsWith('/v1/');
-      };
-      window.fetch = function (input, init) {
-        if (!isTracked(input, init)) return nativeFetch.apply(this, arguments);
-        running++;
-        clearTimeout(quiet);
-        report(true);
-        let finished = false;
-        const finish = () => {
-          if (finished) return;
-          finished = true;
-          if (--running === 0) quiet = setTimeout(settle, quietMs);
-        };
-        (init?.signal ?? (input instanceof Request ? input.signal : null))?.addEventListener('abort', finish);
-        return nativeFetch.apply(this, arguments).then(
-          (response) => {
-            if (!response.body || !response.headers.get('content-type')?.includes('event-stream')) {
-              finish();
-              return response;
-            }
-            const reader = response.body.getReader();
-            const body = new ReadableStream({
-              async pull(controller) {
-                try {
-                  const { done, value } = await reader.read();
-                  if (done) {
-                    finish();
-                    controller.close();
-                  } else {
-                    controller.enqueue(value);
-                  }
-                } catch (error) {
-                  finish();
-                  controller.error(error);
-                }
-              },
-              cancel(reason) {
-                finish();
-                return reader.cancel(reason);
-              }
-            });
-            const tracked = new Response(body, response);
-            Object.defineProperties(tracked, {
-              url: { value: response.url },
-              redirected: { value: response.redirected }
-            });
-            return tracked;
-          },
-          (error) => {
-            finish();
-            throw error;
-          }
-        );
-      };
+      }, 1000);
     })();
     """
 
@@ -355,20 +274,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     updateTitlebarMetrics()
     // The buttons settle into the taller title bar on the next layout pass.
     DispatchQueue.main.async { [weak self] in self?.updateTitlebarMetrics() }
-  }
-
-  // AppKit lays the title bar out again at these, so the page hears where
-  // the buttons are now.
-  func windowDidEndLiveResize(_ notification: Notification) {
-    updateTitlebarMetrics()
-  }
-
-  func windowDidBecomeKey(_ notification: Notification) {
-    updateTitlebarMetrics()
-  }
-
-  func windowDidResignKey(_ notification: Notification) {
-    updateTitlebarMetrics()
   }
 
   /// Closing the window while the page is busy only hides it: a reply keeps generating on the
@@ -518,15 +423,13 @@ extension ChatWindowController: WKNavigationDelegate {
     setTitlebarOverlaid(false)
   }
 
-  /// A crashed or jettisoned web content process leaves a blank window;
-  /// reloading brings the chat back.
-  /// A new page has none of the old one's tracks, so nothing would stop
-  /// their recording.
+  /// A new page has none of the old one's microphone tracks, so nothing would stop the recording.
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     microphone?.stop()
     setPageBusy(false)
   }
 
+  /// A crashed web content process leaves a blank window; reloading brings the chat back.
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     microphone?.stop()
     guard !isKeptForRun else { return setPageBusy(false) }
@@ -592,59 +495,6 @@ extension ChatWindowController: WKUIDelegate {
     }
     panel.beginSheetModal(for: window) { response in
       completionHandler(response == .OK ? panel.urls : nil)
-    }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    runJavaScriptAlertPanelWithMessage message: String,
-    initiatedByFrame frame: WKFrameInfo,
-    completionHandler: @escaping @MainActor () -> Void
-  ) {
-    let alert = NSAlert()
-    alert.messageText = message
-    alert.addButton(withTitle: "OK")
-    present(alert, in: webView) { _ in completionHandler() }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    runJavaScriptConfirmPanelWithMessage message: String,
-    initiatedByFrame frame: WKFrameInfo,
-    completionHandler: @escaping @MainActor (Bool) -> Void
-  ) {
-    let alert = NSAlert()
-    alert.messageText = message
-    alert.addButton(withTitle: "OK")
-    alert.addButton(withTitle: "Cancel")
-    present(alert, in: webView) { completionHandler($0 == .alertFirstButtonReturn) }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    runJavaScriptTextInputPanelWithPrompt prompt: String,
-    defaultText: String?,
-    initiatedByFrame frame: WKFrameInfo,
-    completionHandler: @escaping @MainActor (String?) -> Void
-  ) {
-    let alert = NSAlert()
-    alert.messageText = prompt
-    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-    field.stringValue = defaultText ?? ""
-    alert.accessoryView = field
-    alert.addButton(withTitle: "OK")
-    alert.addButton(withTitle: "Cancel")
-    alert.window.initialFirstResponder = field
-    present(alert, in: webView) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
-  }
-
-  private func present(
-    _ alert: NSAlert, in webView: WKWebView, completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void
-  ) {
-    if let window = webView.window {
-      alert.beginSheetModal(for: window) { completion($0) }
-    } else {
-      completion(alert.runModal())
     }
   }
 }

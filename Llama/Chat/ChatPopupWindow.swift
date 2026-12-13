@@ -38,7 +38,6 @@ final class ChatPopupWindow: NSObject {
     window.delegate = self
     window.contentView = webView
     webView.uiDelegate = self
-    webView.navigationDelegate = self
     titleObservation = webView.observe(\.title) { [weak self] webView, _ in
       MainActor.assumeIsolated {
         self?.window.title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Sign In"
@@ -64,7 +63,6 @@ extension ChatPopupWindow: NSWindowDelegate {
   func windowWillClose(_ notification: Notification) {
     titleObservation = nil
     webView.uiDelegate = nil
-    webView.navigationDelegate = nil
     onClose(self)
   }
 }
@@ -84,25 +82,5 @@ extension ChatPopupWindow: WKUIDelegate {
       NSWorkspace.shared.open(url)
     }
     return nil
-  }
-}
-
-extension ChatPopupWindow: WKNavigationDelegate {
-  /// Web pages load here, wherever the sign-in goes; anything else (a
-  /// `mailto:`, an app's own scheme) is left to macOS.
-  func webView(
-    _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
-  ) {
-    guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
-      decisionHandler(.allow)
-      return
-    }
-    if ["http", "https", "about", "blob", "data"].contains(scheme) {
-      decisionHandler(.allow)
-    } else {
-      NSWorkspace.shared.open(url)
-      decisionHandler(.cancel)
-    }
   }
 }

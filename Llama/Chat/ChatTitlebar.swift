@@ -22,7 +22,7 @@ enum ChatTitlebar {
   static let messageHandlerName = "llamaChatWindow"
 
   /// What the page needs to place itself under the title bar.
-  struct Metrics: Equatable {
+  struct Metrics {
     /// Where the free space beside the window buttons starts, in points.
     var x: CGFloat
     /// The title bar's height, in points.
