@@ -47,6 +47,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
   private static let lastRouteKey = "chatWindowLastRoute"
 
+  /// Set by the WebUI on <html> while any conversation runs.
+  private static let chatRunningAttribute = "data-chat-running"
+
   private static let titlebarOverlaidKey = "chatWindowTitlebarOverlaid"
   private static var lastPageOverlaid: Bool {
     get { UserDefaults.standard.bool(forKey: titlebarOverlaidKey) }
@@ -95,16 +98,11 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     // The microphone's audio context starts after the click has passed.
     configuration.mediaTypesRequiringUserActionForPlayback = []
     let contentController = configuration.userContentController
-    contentController.addUserScript(WKUserScript(
-      source: ChatTitlebar.script(
-        metrics: buttonLayout?.metrics ?? ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)),
-      injectionTime: .atDocumentStart,
-      forMainFrameOnly: true
-    ))
-    contentController.addUserScript(WKUserScript(
-      source: ChatMicrophone.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-    contentController.addUserScript(WKUserScript(
-      source: Self.activityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    contentController.addUserScript(ChatTitlebar.userScript(
+      metrics: buttonLayout?.metrics ?? ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)))
+    contentController.addUserScript(ChatMicrophone.userScript)
+    contentController.addUserScript(ChatScript.userScript(
+      "activity", config: ["handlerName": ChatTitlebar.messageHandlerName, "attribute": Self.chatRunningAttribute]))
     contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
     let webView = ChatWebView(frame: .zero, configuration: configuration)
@@ -162,30 +160,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return components.url ?? url
   }
 
-  /// The WebUI sets `data-chat-running` on <html> while any conversation runs, tool calls and
-  /// permission prompts included. An older WebUI only shows the form's Stop button for the open one.
-  private static let activityScript = """
-    (() => {
-      const handler = window.webkit?.messageHandlers?.\(ChatTitlebar.messageHandlerName);
-      if (!handler) return;
-      const ATTRIBUTE = 'data-chat-running';
-      let hasAttribute = false;
-      const isRunning = () => {
-        if (document.documentElement.hasAttribute(ATTRIBUTE)) return (hasAttribute = true);
-        return !hasAttribute &&
-          [...document.querySelectorAll('button .sr-only')].some((label) => label.textContent === 'Stop');
-      };
-      let busy = false;
-      const update = () => {
-        if (isRunning() === busy) return;
-        busy = !busy;
-        handler.postMessage({ type: 'busy', busy });
-      };
-      new MutationObserver(update)
-        .observe(document.documentElement, { attributes: true, attributeFilter: [ATTRIBUTE] });
-      setInterval(update, 1000);
-    })();
-    """
 
   private func setPageBusy(_ busy: Bool) {
     isPageBusy = busy
@@ -217,7 +191,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
   private func updateTitlebarMetrics() {
     guard let webView, let metrics = buttonLayout?.metrics else { return }
-    webView.evaluateJavaScript("window.__llamaChatWindow?.setTitlebar(\(metrics.javaScriptArguments))")
+    webView.callAsyncJavaScript(
+      "window.__llamaChatWindow?.setTitlebar(x, height, overlaid)", arguments: metrics.config,
+      in: nil, in: .page, completionHandler: nil)
   }
 
   private static func isWebUI(_ url: URL) -> Bool {
