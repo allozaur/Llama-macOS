@@ -9,13 +9,10 @@ enum ChatTitlebar {
   struct Metrics {
     var x: CGFloat
     var height: CGFloat
-    var isOverlaid = true
+    var isOverlaid: Bool
 
     var javaScriptArguments: String { "\(Int(x.rounded())), \(Int(height.rounded())), \(isOverlaid)" }
   }
-
-  /// A unified toolbar's, until the window is laid out.
-  static let height: CGFloat = 52
 
   static let gapAfterButtons: CGFloat = 4
 
@@ -57,7 +54,7 @@ enum ChatTitlebar {
 
       const overlay = new EventTarget();
       Object.assign(overlay, {
-        visible: true,
+        visible: overlaid,
         ongeometrychange: null,
         getTitlebarAreaRect: () =>
           overlaid ? new DOMRect(x, 0, Math.max(0, window.innerWidth - x), height) : new DOMRect()
@@ -66,14 +63,12 @@ enum ChatTitlebar {
 
       // WebKit leaves env(titlebar-area-*) at its fallbacks, so override the variables built on it.
       let style = null;
-      let hasAreaVariables = false;
       const css = () => !overlaid ? '' : `
         :root {
           --titlebar-area-height: ${height}px !important;
           --titlebar-area-x: ${x}px !important;
           --titlebar-area-y: 0px !important;
         }
-        ${hasAreaVariables ? '' : `.titlebar-start { top: 0px !important; left: ${x}px !important; }`}
       `;
       const applyStyle = () => {
         style ??= Object.assign(document.createElement('style'), { id: 'llama-chat-window-titlebar' });
@@ -104,7 +99,6 @@ enum ChatTitlebar {
         if (supported) return true;
         if (!rootVariable('--titlebar-area-height')) return false;
         supported = true;
-        hasAreaVariables = !!rootVariable('--titlebar-area-x');
         applyStyle();
         post({ type: 'overlay', supported: true });
         window.addEventListener('pointermove', trackDrag, { passive: true });
@@ -157,7 +151,7 @@ enum ChatTitlebar {
             for (const ref of overlayLists) {
               const list = ref.deref();
               if (!list) continue;
-              const event = new Event('change');
+              const event = new MediaQueryListEvent('change', { matches: overlaid, media: list.media });
               list.dispatchEvent(event);
               list.onchange?.(event);
             }
@@ -237,8 +231,8 @@ final class WindowButtonLayout {
   }
 
   var metrics: ChatTitlebar.Metrics {
-    guard let window else { return ChatTitlebar.Metrics(x: 80, height: ChatTitlebar.height) }
-    if isFullScreen {
+    guard let window else { return ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false) }
+    if isFullScreen || !isOverlaid {
       return ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)
     }
     window.contentView?.superview?.layoutSubtreeIfNeeded()

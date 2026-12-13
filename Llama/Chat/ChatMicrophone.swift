@@ -15,6 +15,7 @@ final class ChatMicrophone: NSObject {
 
   private weak var webView: WKWebView?
   private var engine: AVAudioEngine?
+  private var configurationObserver: NSObjectProtocol?
   /// Drops chunks still in flight from a stopped engine.
   private var generation = 0
 
@@ -24,9 +25,20 @@ final class ChatMicrophone: NSObject {
 
   func stop() {
     generation += 1
+    if let configurationObserver {
+      NotificationCenter.default.removeObserver(configurationObserver)
+      self.configurationObserver = nil
+    }
     engine?.inputNode.removeTap(onBus: 0)
     engine?.stop()
     engine = nil
+  }
+
+  /// Stops recording with the page still open, and ends its tracks so it doesn't record silence.
+  func end() {
+    guard engine != nil else { return }
+    stop()
+    webView?.evaluateJavaScript("window.__llamaMicrophone?.end()", completionHandler: nil)
   }
 
   // MARK: - Requests from the page
@@ -66,6 +78,12 @@ final class ChatMicrophone: NSObject {
       throw MicrophoneError("NotReadableError", "The microphone couldn't start: \(error.localizedDescription)")
     }
     self.engine = engine
+    // The engine stops when the input device changes or goes away.
+    configurationObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.end() }
+    }
 
     return ["sampleRate": format.sampleRate, "label": Self.label(of: deviceId)]
   }
@@ -255,6 +273,17 @@ extension ChatMicrophone {
           const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
           const samples = new Float32Array(bytes.buffer);
           session.ready.then(({ node }) => node.port.postMessage(samples, [samples.buffer])).catch(() => {});
+        },
+        end() {
+          const current = session;
+          if (!current) return;
+          session = null;
+          clearTimeout(stopTimer);
+          for (const track of [...current.tracks]) {
+            track.stop();
+            track.dispatchEvent(new Event('ended'));
+          }
+          current.ready.then(({ context }) => context.close()).catch(() => {});
         }
       };
 

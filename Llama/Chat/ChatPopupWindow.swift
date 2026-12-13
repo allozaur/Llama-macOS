@@ -69,7 +69,7 @@ extension ChatPopupWindow: WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    if let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https" {
+    if let url = navigationAction.request.url, ChatWindowController.isExternalScheme(url) {
       NSWorkspace.shared.open(url)
     }
     return nil

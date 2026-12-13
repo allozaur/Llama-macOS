@@ -353,6 +353,13 @@ enum UserSettings {
     }
   }
 
+  /// An install from before the chat window keeps the browser, where its chat history is
+  /// (IndexedDB isn't shared with the window). New installs get the window.
+  static func settleOpenChatInBrowserDefault() {
+    guard defaults.object(forKey: Keys.openChatInBrowser) == nil else { return }
+    openChatInBrowser = hasSeenWelcome
+  }
+
   // MARK: - Agent Mode
 
   /// Whether to pass `--agent` to `llama serve`, enabling the server's

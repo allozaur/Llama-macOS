@@ -86,6 +86,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.delegate = self
     let buttonLayout = WindowButtonLayout(window: window)
+    buttonLayout?.isOverlaid = Self.lastPageOverlaid
     self.buttonLayout = buttonLayout
 
     let configuration = WKWebViewConfiguration()
@@ -96,7 +97,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let contentController = configuration.userContentController
     contentController.addUserScript(WKUserScript(
       source: ChatTitlebar.script(
-        metrics: buttonLayout?.metrics ?? ChatTitlebar.Metrics(x: 80, height: ChatTitlebar.height)),
+        metrics: buttonLayout?.metrics ?? ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)),
       injectionTime: .atDocumentStart,
       forMainFrameOnly: true
     ))
@@ -161,19 +162,28 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return components.url ?? url
   }
 
-  /// The form shows its Stop button for the whole run, tool calls and permission prompts included.
+  /// The WebUI sets `data-chat-running` on <html> while any conversation runs, tool calls and
+  /// permission prompts included. An older WebUI only shows the form's Stop button for the open one.
   private static let activityScript = """
     (() => {
       const handler = window.webkit?.messageHandlers?.\(ChatTitlebar.messageHandlerName);
       if (!handler) return;
-      const isRunning = () =>
-        [...document.querySelectorAll('button .sr-only')].some((label) => label.textContent === 'Stop');
+      const ATTRIBUTE = 'data-chat-running';
+      let hasAttribute = false;
+      const isRunning = () => {
+        if (document.documentElement.hasAttribute(ATTRIBUTE)) return (hasAttribute = true);
+        return !hasAttribute &&
+          [...document.querySelectorAll('button .sr-only')].some((label) => label.textContent === 'Stop');
+      };
       let busy = false;
-      setInterval(() => {
+      const update = () => {
         if (isRunning() === busy) return;
         busy = !busy;
         handler.postMessage({ type: 'busy', busy });
-      }, 1000);
+      };
+      new MutationObserver(update)
+        .observe(document.documentElement, { attributes: true, attributeFilter: [ATTRIBUTE] });
+      setInterval(update, 1000);
     })();
     """
 
@@ -215,6 +225,11 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return ["localhost", "127.0.0.1", "::1"].contains(host) && url.port == LlamaServer.port
   }
 
+  /// Other schemes (`file`, `smb`, app links) could launch or mount something from a link in model output.
+  static func isExternalScheme(_ url: URL) -> Bool {
+    ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
+  }
+
   private static func openExternally(_ url: URL) {
     // Async, as a cold browser start would block the main thread.
     NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
@@ -234,11 +249,21 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     DispatchQueue.main.async { [weak self] in self?.updateTitlebarMetrics() }
   }
 
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    buttonLayout?.isFullScreen = false
+    updateTitlebarMetrics()
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    buttonLayout?.isFullScreen = true
+    updateTitlebarMetrics()
+  }
+
   /// A busy page is only hidden: the agent loop that runs its tool calls lives in the page.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard isPageBusy else { return true }
     saveFrame()
-    microphone?.stop()
+    microphone?.end()
     sender.orderOut(nil)
     isKeptForRun = true
     DockIcon.hide(for: .chat)
@@ -318,7 +343,7 @@ extension ChatWindowController: WKNavigationDelegate {
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
     let isPageScheme = ["blob", "data", "about"].contains(url.scheme ?? "")
     if isMainFrame, !isPageScheme, !Self.isWebUI(url) {
-      Self.openExternally(url)
+      if Self.isExternalScheme(url) { Self.openExternally(url) }
       decisionHandler(.cancel)
       return
     }
@@ -369,6 +394,7 @@ extension ChatWindowController: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    self.webView?.isOverDragArea = false
     microphone?.stop()
     setPageBusy(false)
   }
@@ -402,6 +428,8 @@ extension ChatWindowController: WKUIDelegate {
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
     if windowFeatures.width != nil || windowFeatures.height != nil {
+      // Sign-in pages are other sites: none of the chat window's scripts or message handlers.
+      configuration.userContentController = WKUserContentController()
       let popup = ChatPopupWindow(
         configuration: configuration, features: windowFeatures, over: window
       ) { [weak self] closed in
@@ -410,7 +438,7 @@ extension ChatWindowController: WKUIDelegate {
       popups.append(popup)
       return popup.webView
     }
-    if let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https" {
+    if let url = navigationAction.request.url, Self.isExternalScheme(url) {
       Self.openExternally(url)
     }
     return nil
@@ -466,7 +494,9 @@ extension ChatWindowController: WKDownloadDelegate {
 
   func downloadDidFinish(_ download: WKDownload) {
     guard let url = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
-    NSWorkspace.shared.activateFileViewerSelecting([url])
+    // Bounces the Downloads stack in the Dock, as Safari does.
+    DistributedNotificationCenter.default().post(
+      name: Notification.Name("com.apple.DownloadFileFinished"), object: url.path)
   }
 
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
