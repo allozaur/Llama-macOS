@@ -55,6 +55,7 @@ enum UserSettings {
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
+    static let openChatInBrowser = "openChatInBrowser"
   }
 
   private static let defaults = UserDefaults.standard
@@ -337,6 +338,18 @@ enum UserSettings {
     }
     set {
       updateSetting(newValue, current: sleepIdleTime, key: Keys.sleepIdleTime) { $0.rawValue }
+    }
+  }
+
+  // MARK: - Chat Window
+
+  /// Posts no change notification, which would restart the server for nothing.
+  static var openChatInBrowser: Bool {
+    get {
+      defaults.bool(forKey: Keys.openChatInBrowser)
+    }
+    set {
+      defaults.set(newValue, forKey: Keys.openChatInBrowser)
     }
   }
 
