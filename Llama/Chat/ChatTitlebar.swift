@@ -1,56 +1,26 @@
 import AppKit
 import WebKit
 
-/// Gives the chat window's title bar to the page, the way a Chrome install of
-/// the WebUI does with the window controls overlay: the page runs under the
-/// title bar, its sidebar toggle sits beside the window buttons in place of
-/// the sidebar's logo, and a strip across the top drags the window.
-///
-/// The WebUI builds that layout from Chromium's overlay APIs, none of which
-/// WebKit has: the `(display-mode: window-controls-overlay)` media query,
-/// `navigator.windowControlsOverlay`, the `env(titlebar-area-*)` CSS values
-/// and `app-region: drag`. So the page gets them from here -- `script` answers
-/// the first two, overrides the CSS values the page derives from the third,
-/// and `ChatWebView` does the dragging the fourth would.
-///
-/// Only a WebUI that has the layout gets it. Older ones (an engine whose UI
-/// predates it, a custom web app) don't read the CSS variable the layout
-/// hangs on, and the script reports that so the window keeps its title bar
-/// rather than laying the window buttons over a page that doesn't expect it.
+/// Gives the title bar to the page by emulating Chromium's window controls overlay, which
+/// WebKit lacks. A page without the layout keeps the standard title bar.
 enum ChatTitlebar {
-  /// The name the script posts its messages under.
   static let messageHandlerName = "llamaChatWindow"
 
-  /// What the page needs to place itself under the title bar.
   struct Metrics {
-    /// Where the free space beside the window buttons starts, in points.
     var x: CGFloat
-    /// The title bar's height, in points.
     var height: CGFloat
-    /// Whether the page runs under the title bar: not in full screen, where
-    /// it gets the browser's layout.
     var isOverlaid = true
 
     var javaScriptArguments: String { "\(Int(x.rounded())), \(Int(height.rounded())), \(isOverlaid)" }
   }
 
-  /// The title bar's height to assume until the window has been laid out:
-  /// a unified toolbar's.
+  /// A unified toolbar's, until the window is laid out.
   static let height: CGFloat = 52
 
-  /// The gap between the zoom button and the sidebar toggle beside it. Small,
-  /// as the toggle's own hover background pads its icon by another 6pt.
   static let gapAfterButtons: CGFloat = 4
 
-  /// The user script, run at document start in the main frame.
-  ///
-  /// Messages it posts: `{type: "overlay", supported}` once it knows whether
-  /// the page has the layout, and `{type: "drag", draggable}` whenever the
-  /// pointer moves between the strip's bare background, which drags the
-  /// window, and anything that takes clicks: the page's `.titlebar-start`
-  /// controls, a dialog or menu open over the strip, any other control. And
-  /// `{type: "background", rgb}` with the page's background color, on load
-  /// and whenever the theme changes, for the window to open in next time.
+  /// Posts `overlay` (whether the page has the layout), `drag` (whether the pointer is over the
+  /// strip's bare background) and `background` (the page's color).
   static func script(metrics: Metrics) -> String {
     """
     (() => {
@@ -58,8 +28,6 @@ enum ChatTitlebar {
       const post = (message) => handler?.postMessage(message);
       let [x, height, overlaid] = [\(metrics.javaScriptArguments)];
 
-      // The installed app's display mode. A fixed answer, but a real
-      // EventTarget, as the page subscribes to changes.
       const OVERLAY = '(display-mode: window-controls-overlay)';
       const STANDALONE = '(display-mode: standalone)';
       const normalize = (query) => String(query).replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -96,10 +64,7 @@ enum ChatTitlebar {
       });
       Object.defineProperty(navigator, 'windowControlsOverlay', { value: overlay, configurable: true });
 
-      // The page reads its title bar from `env(titlebar-area-*)`, which
-      // WebKit leaves at the fallbacks, so the values go in over the CSS
-      // variables the page keeps them in. A page that keeps only the height
-      // there reads the rest in `.titlebar-start`, so that gets them directly.
+      // WebKit leaves env(titlebar-area-*) at its fallbacks, so override the variables built on it.
       let style = null;
       let hasAreaVariables = false;
       const css = () => !overlaid ? '' : `
@@ -116,9 +81,7 @@ enum ChatTitlebar {
         if (!style.isConnected) document.head.append(style);
       };
 
-      // Whether a click at the pointer drags the window: only on the strip's
-      // bare background. Hit-tested rather than a list of rects, so whatever
-      // the page lays over the strip (a dialog, a menu) keeps its clicks.
+      // Hit-tested, so whatever the page lays over the strip keeps its clicks.
       const INTERACTIVE = [
         'a', 'button', 'input', 'select', 'textarea', 'label', 'summary',
         '[contenteditable]', '[role="button"]', '[role="dialog"]', '[role="alertdialog"]',
@@ -135,8 +98,6 @@ enum ChatTitlebar {
       };
       const leaveDrag = () => trackDrag({ clientX: 0, clientY: Infinity });
 
-      // A WebUI with the layout defines the variable (as env() with a 0px
-      // fallback); one without it leaves it unset.
       let supported = false;
       const rootVariable = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
       const check = () => {
@@ -151,8 +112,7 @@ enum ChatTitlebar {
         return true;
       };
       document.addEventListener('DOMContentLoaded', check);
-      // Styles a dev server injects from scripts can land after load, so keep
-      // looking for a moment before calling the page one without the layout.
+      // A dev server's styles can land after load.
       window.addEventListener('load', () => {
         if (check()) return;
         let tries = 0;
@@ -164,8 +124,7 @@ enum ChatTitlebar {
         }, 200);
       });
 
-      // The page's background, as 0-255 RGB: drawn onto a pixel, since the
-      // computed style may be in any color space (Tailwind's are oklch).
+      // Drawn onto a pixel, as the computed color may be oklch.
       const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
       const toRGBA = (color) => {
         context.clearRect(0, 0, 1, 1);
@@ -184,13 +143,11 @@ enum ChatTitlebar {
       };
       window.addEventListener('load', () => {
         reportBackground();
-        // themes switch with a class or attribute on the root, or follow the system
         new MutationObserver(() => requestAnimationFrame(reportBackground))
           .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
         matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => requestAnimationFrame(reportBackground));
       });
 
-      // Called by the window when its title bar moves (entering full screen).
       window.__llamaChatWindow = {
         setTitlebar(newX, newHeight, newOverlaid) {
           const switched = newOverlaid !== overlaid;
@@ -216,13 +173,9 @@ enum ChatTitlebar {
   }
 }
 
-/// The chat window's web view, which drags the window from the title bar
-/// strip while the page runs under it -- WebKit has no `app-region: drag`.
+/// Drags the window from the title bar strip, as WebKit has no `app-region: drag`.
 final class ChatWebView: WKWebView {
-  /// Whether the page runs under the title bar (see `ChatTitlebar`).
   var isTitlebarOverlaid = false
-  /// Whether the pointer is over the strip's bare background, as the page
-  /// last reported it: a click there drags the window instead.
   var isOverDragArea = false
 
   override func mouseDown(with event: NSEvent) {
@@ -237,8 +190,7 @@ final class ChatWebView: WKWebView {
     }
   }
 
-  /// A double click on a title bar does what the user chose in System
-  /// Settings > Desktop & Dock ("Double-click a window's title bar to").
+  /// As set in System Settings > Desktop & Dock.
   private static func performTitlebarDoubleClick(in window: NSWindow) {
     switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
     case "Minimize": window.performMiniaturize(nil)
@@ -248,23 +200,17 @@ final class ChatWebView: WKWebView {
   }
 }
 
-/// Lets AppKit place the window buttons where it does in Finder: an empty
-/// unified toolbar makes the title bar tall, and AppKit centers the buttons
-/// in it and moves them itself on resize and in full screen. The page is told
-/// where they ended up, rather than the buttons being moved to suit the page.
+/// An empty unified toolbar has AppKit place the window buttons as in Finder; the page is told where.
 @MainActor
 final class WindowButtonLayout {
   private weak var window: NSWindow?
   private let zoomButton: NSButton
 
-  /// Whether the page runs under the title bar, which gets the toolbar.
   var isOverlaid = false {
     didSet { updateToolbar() }
   }
 
-  /// Whether the window is in or going into full screen, where it has no
-  /// toolbar: the toolbar would show as a gray band across the top, and the
-  /// page takes the browser's layout there instead.
+  /// No toolbar in full screen, where it shows as a gray band.
   var isFullScreen = false {
     didSet { updateToolbar() }
   }
@@ -290,17 +236,13 @@ final class WindowButtonLayout {
     self.zoomButton = zoomButton
   }
 
-  /// Where the page's controls beside the buttons start, and how tall the
-  /// title bar is, read off the window once AppKit has laid it out. Full
-  /// screen hides the buttons, so the space starts near the edge there.
   var metrics: ChatTitlebar.Metrics {
     guard let window else { return ChatTitlebar.Metrics(x: 80, height: ChatTitlebar.height) }
     if isFullScreen {
       return ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)
     }
     window.contentView?.superview?.layoutSubtreeIfNeeded()
-    // Twice the buttons' center from the top, so a control the page centers
-    // in the strip lines up with them.
+    // Twice the buttons' center, so a control centered in the strip lines up with them.
     let zoom = zoomButton.convert(zoomButton.bounds, to: nil)
     return ChatTitlebar.Metrics(
       x: zoom.maxX + ChatTitlebar.gapAfterButtons, height: 2 * (window.frame.height - zoom.midY))

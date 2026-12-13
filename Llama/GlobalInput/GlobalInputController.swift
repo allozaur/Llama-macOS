@@ -209,7 +209,6 @@ final class GlobalInputController {
     }
 
     logger.info("Dispatching captured prompt to \(url.absoluteString, privacy: .public)")
-    // Wherever chat opens (see `ChatOpener`), matching the menu's chat rows.
     ChatOpener.open(url)
   }
 

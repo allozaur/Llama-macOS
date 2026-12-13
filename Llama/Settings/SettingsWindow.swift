@@ -856,13 +856,10 @@ struct SettingsView: View {
   /// serves: what models are allowed to do in it, and how to summon it.
   private var chatForm: some View {
     Form {
-      // Settings are ordered by how many people need them: where chat opens
-      // and the quick prompt are for anyone who chats in the built-in UI, the
-      // custom web app for people building their own chat, and agent mode for
-      // fewer still.
+      // Settings are ordered by how many people need them: the quick prompt
+      // is for anyone who chats in the built-in UI, the custom web app for
+      // people building their own chat, and agent mode for fewer still.
 
-      // Where chat opens. First: it decides how everything else on this tab
-      // is reached, and it's the one setting here anyone who chats may want.
       Section {
         SettingRow(
           title: "Open chat in browser",

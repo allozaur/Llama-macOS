@@ -3,29 +3,19 @@ import CoreAudio
 import WebKit
 import os
 
-/// The chat window's microphone, recorded by the app and handed to the page.
-///
-/// WebKit's own capture runs the microphone through macOS's voice processing,
-/// the path calls take: other apps' sound is turned down while it records,
-/// the level ramps up from near silence, and the permission lasts only a
-/// while, as in Safari. The WebUI asks for the raw signal, but WebKit keeps
-/// the call path anyway. So the page's `getUserMedia` for audio is answered
-/// here instead: `AVAudioEngine` records the plain input -- no voice
-/// processing, nothing ducked -- and streams it into the page, where `script`
-/// plays it into an ordinary `MediaStream`. The permission is the app's own,
-/// asked once by macOS.
+/// Records the microphone in the app and streams it into the page's `getUserMedia`: WebKit's
+/// capture uses voice processing, which ducks other apps' sound and ramps the level up.
 @MainActor
 final class ChatMicrophone: NSObject {
   static let messageHandlerName = "llamaMicrophone"
 
   private static let logger = Logger(subsystem: Logging.subsystem, category: "ChatMicrophone")
-  /// Frames per chunk sent to the page: about 20 ms at 48 kHz.
+  /// About 20 ms at 48 kHz.
   private static let chunkFrames: AVAudioFrameCount = 1024
 
   private weak var webView: WKWebView?
   private var engine: AVAudioEngine?
-  /// Bumped on every start and stop, so chunks from a stopped engine still in
-  /// flight to the main queue are dropped.
+  /// Drops chunks still in flight from a stopped engine.
   private var generation = 0
 
   init(webView: WKWebView) {
@@ -80,13 +70,11 @@ final class ChatMicrophone: NSObject {
     return ["sampleRate": format.sampleRate, "label": Self.label(of: deviceId)]
   }
 
-  /// The tap runs on Core Audio's thread, so it's built outside the main
-  /// actor: it encodes the chunk there and hands it over on the main queue.
+  /// Runs on Core Audio's thread.
   nonisolated private static func tap(
     _ deliver: @escaping @MainActor (String) -> Void
   ) -> AVAudioNodeTapBlock {
     { buffer, _ in
-      // Mono, the first channel: what a page's microphone track carries.
       guard let samples = buffer.floatChannelData?[0] else { return }
       let chunk = Data(bytes: samples, count: Int(buffer.frameLength) * MemoryLayout<Float>.size)
         .base64EncodedString()
@@ -99,7 +87,6 @@ final class ChatMicrophone: NSObject {
     webView.evaluateJavaScript("window.__llamaMicrophone?.push('\(chunk)')", completionHandler: nil)
   }
 
-  /// The microphones, the system's default first, as the page lists them.
   private static func devices() -> [[String: String]] {
     let discovered = AVCaptureDevice.DiscoverySession(
       deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified
@@ -114,7 +101,6 @@ final class ChatMicrophone: NSObject {
     return device?.localizedName ?? "Microphone"
   }
 
-  /// The page's permission state for the microphone: the app's, from macOS.
   private static var permissionState: String {
     switch AVCaptureDevice.authorizationStatus(for: .audio) {
     case .authorized: "granted"
@@ -137,8 +123,6 @@ final class ChatMicrophone: NSObject {
       "Llama isn't allowed to use the microphone. Allow it in System Settings > Privacy & Security > Microphone.")
   }
 
-  /// The Core Audio device with this UID, which is what `AVCaptureDevice`
-  /// calls its `uniqueID`.
   private static func audioDeviceID(forUID uid: String) -> AudioDeviceID? {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
@@ -155,7 +139,6 @@ final class ChatMicrophone: NSObject {
     return status == noErr && device != kAudioObjectUnknown ? device : nil
   }
 
-  /// An error the page sees as a `DOMException` of this name.
   private struct MicrophoneError: Error {
     let name: String
     let message: String
@@ -196,15 +179,8 @@ extension ChatMicrophone: WKScriptMessageHandlerWithReply {
 }
 
 extension ChatMicrophone {
-  /// Answers the page's audio `getUserMedia` with the app's recording (see
-  /// the type's note), and its microphone list and permission with the app's.
-  /// Anything with video still goes to WebKit.
-  ///
-  /// The recording comes in as base64 chunks of 32-bit float samples, which an
-  /// audio worklet plays into a `MediaStreamAudioDestinationNode`, one per
-  /// `getUserMedia`, all from one recording. The app stops recording a moment
-  /// after the page has stopped every track, so a stream opened ahead and
-  /// handed to a recording doesn't restart it.
+  /// Video still goes to WebKit. Recording stops a moment after the last track, so a stream
+  /// opened ahead doesn't restart it.
   static let script = """
     (() => {
       const handler = window.webkit?.messageHandlers?.\(messageHandlerName);
@@ -224,7 +200,6 @@ extension ChatMicrophone {
             this.offset = 0;
             this.port.onmessage = (event) => {
               this.chunks.push(event.data);
-              // fallen behind: keep the latest, so the signal stays live
               if (this.chunks.length > 16) { this.chunks.splice(0, this.chunks.length - 2); this.offset = 0; }
             };
           }
