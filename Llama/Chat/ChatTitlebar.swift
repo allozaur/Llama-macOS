@@ -27,8 +27,11 @@ enum ChatTitlebar {
     var x: CGFloat
     /// The title bar's height, in points.
     var height: CGFloat
+    /// Whether the page runs under the title bar: not in full screen, where
+    /// it gets the browser's layout.
+    var isOverlaid = true
 
-    var javaScriptArguments: String { "\(Int(x.rounded())), \(Int(height.rounded()))" }
+    var javaScriptArguments: String { "\(Int(x.rounded())), \(Int(height.rounded())), \(isOverlaid)" }
   }
 
   /// The title bar's height to assume until the window has been laid out:
@@ -53,18 +56,19 @@ enum ChatTitlebar {
     (() => {
       const handler = window.webkit?.messageHandlers?.\(messageHandlerName);
       const post = (message) => handler?.postMessage(message);
-      let [x, height] = [\(metrics.javaScriptArguments)];
+      let [x, height, overlaid] = [\(metrics.javaScriptArguments)];
 
       // The installed app's display mode. A fixed answer, but a real
       // EventTarget, as the page subscribes to changes.
       const OVERLAY = '(display-mode: window-controls-overlay)';
       const STANDALONE = '(display-mode: standalone)';
       const normalize = (query) => String(query).replace(/\\s+/g, ' ').trim().toLowerCase();
+      const overlayLists = [];
       const fixedList = (media, matches) => {
         const list = new EventTarget();
+        Object.defineProperty(list, 'matches', { get: matches });
         Object.assign(list, {
           media,
-          matches,
           onchange: null,
           addListener: (fn) => list.addEventListener('change', fn),
           removeListener: (fn) => list.removeEventListener('change', fn)
@@ -74,8 +78,12 @@ enum ChatTitlebar {
       const matchMedia = window.matchMedia.bind(window);
       window.matchMedia = (query) => {
         const normalized = normalize(query);
-        if (normalized === OVERLAY) return fixedList(query, true);
-        if (normalized === STANDALONE) return fixedList(query, false);
+        if (normalized === OVERLAY) {
+          const list = fixedList(query, () => overlaid);
+          overlayLists.push(new WeakRef(list));
+          return list;
+        }
+        if (normalized === STANDALONE) return fixedList(query, () => false);
         return matchMedia(query);
       };
 
@@ -83,7 +91,8 @@ enum ChatTitlebar {
       Object.assign(overlay, {
         visible: true,
         ongeometrychange: null,
-        getTitlebarAreaRect: () => new DOMRect(x, 0, Math.max(0, window.innerWidth - x), height)
+        getTitlebarAreaRect: () =>
+          overlaid ? new DOMRect(x, 0, Math.max(0, window.innerWidth - x), height) : new DOMRect()
       });
       Object.defineProperty(navigator, 'windowControlsOverlay', { value: overlay, configurable: true });
 
@@ -93,7 +102,7 @@ enum ChatTitlebar {
       // there reads the rest in `.titlebar-start`, so that gets them directly.
       let style = null;
       let hasAreaVariables = false;
-      const css = () => `
+      const css = () => !overlaid ? '' : `
         :root {
           --titlebar-area-height: ${height}px !important;
           --titlebar-area-x: ${x}px !important;
@@ -117,7 +126,8 @@ enum ChatTitlebar {
       ].join(', ');
       let draggable = false;
       const trackDrag = (event) => {
-        const target = event.clientY < height && document.elementFromPoint(event.clientX, event.clientY);
+        const target =
+          overlaid && event.clientY < height && document.elementFromPoint(event.clientX, event.clientY);
         const next = !!target && !target.closest(INTERACTIVE);
         if (next === draggable) return;
         draggable = next;
@@ -182,10 +192,22 @@ enum ChatTitlebar {
 
       // Called by the window when its title bar moves (entering full screen).
       window.__llamaChatWindow = {
-        setTitlebar(newX, newHeight) {
-          [x, height] = [newX, newHeight];
+        setTitlebar(newX, newHeight, newOverlaid) {
+          const switched = newOverlaid !== overlaid;
+          [x, height, overlaid] = [newX, newHeight, newOverlaid];
+          overlay.visible = overlaid;
+          if (switched) {
+            for (const ref of overlayLists) {
+              const list = ref.deref();
+              if (!list) continue;
+              const event = new Event('change');
+              list.dispatchEvent(event);
+              list.onchange?.(event);
+            }
+          }
           if (!supported) return;
           applyStyle();
+          if (!overlaid) leaveDrag();
           overlay.dispatchEvent(new Event('geometrychange'));
         }
       };
@@ -237,17 +259,28 @@ final class WindowButtonLayout {
 
   /// Whether the page runs under the title bar, which gets the toolbar.
   var isOverlaid = false {
-    didSet {
-      guard let window, isOverlaid != oldValue else { return }
-      if isOverlaid {
-        let toolbar = NSToolbar(identifier: "ChatWindowToolbar")
-        toolbar.displayMode = .iconOnly
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .none
-      } else {
-        window.toolbar = nil
-      }
+    didSet { updateToolbar() }
+  }
+
+  /// Whether the window is in or going into full screen, where it has no
+  /// toolbar: the toolbar would show as a gray band across the top, and the
+  /// page takes the browser's layout there instead.
+  var isFullScreen = false {
+    didSet { updateToolbar() }
+  }
+
+  private func updateToolbar() {
+    guard let window else { return }
+    let wantsToolbar = isOverlaid && !isFullScreen
+    guard wantsToolbar != (window.toolbar != nil) else { return }
+    if wantsToolbar {
+      let toolbar = NSToolbar(identifier: "ChatWindowToolbar")
+      toolbar.displayMode = .iconOnly
+      window.toolbar = toolbar
+      window.toolbarStyle = .unified
+      window.titlebarSeparatorStyle = .none
+    } else {
+      window.toolbar = nil
     }
   }
 
@@ -262,10 +295,10 @@ final class WindowButtonLayout {
   /// screen hides the buttons, so the space starts near the edge there.
   var metrics: ChatTitlebar.Metrics {
     guard let window else { return ChatTitlebar.Metrics(x: 80, height: ChatTitlebar.height) }
-    window.contentView?.superview?.layoutSubtreeIfNeeded()
-    if window.styleMask.contains(.fullScreen) {
-      return ChatTitlebar.Metrics(x: 12, height: max(window.frame.height - window.contentLayoutRect.maxY, 28))
+    if isFullScreen {
+      return ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)
     }
+    window.contentView?.superview?.layoutSubtreeIfNeeded()
     // Twice the buttons' center from the top, so a control the page centers
     // in the strip lines up with them.
     let zoom = zoomButton.convert(zoomButton.bounds, to: nil)
