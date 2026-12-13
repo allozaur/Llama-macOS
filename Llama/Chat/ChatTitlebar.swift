@@ -31,16 +31,9 @@ enum ChatTitlebar {
     var javaScriptArguments: String { "\(Int(x.rounded())), \(Int(height.rounded()))" }
   }
 
-  /// The title bar's height while the page runs under it: twice
-  /// `buttonInset`, so the window buttons are centered in it.
+  /// The title bar's height to assume until the window has been laid out:
+  /// a unified toolbar's.
   static let height: CGFloat = 52
-
-  /// How far the close button's center sits from the window's top and left
-  /// edges. The page's sidebar panel is inset 8pt from both and rounded with
-  /// an 18pt radius, and macOS 26 centers the window buttons on the center of
-  /// a sidebar's corner curve, as in Finder or Notes: 8 + 18. Any closer, and
-  /// the close button sits inside the curve.
-  static let buttonInset: CGFloat = 26
 
   /// The gap between the zoom button and the sidebar toggle beside it. Small,
   /// as the toggle's own hover background pads its icon by another 6pt.
@@ -233,151 +226,50 @@ final class ChatWebView: WKWebView {
   }
 }
 
-/// Keeps a window's buttons where the page under the title bar expects them.
-///
-/// AppKit has no setting for this, so it moves the views: it grows the title
-/// bar container (the buttons' superview's superview) to `ChatTitlebar.height`
-/// and centers the buttons in it, `ChatTitlebar.buttonInset` in from the
-/// left edge, keeping their native spacing. AppKit lays them out again
-/// whenever it likes -- when the window first shows, on resize, on leaving
-/// full screen -- so this watches their frames and puts them back each time.
-/// Left alone in full screen, where the buttons live in the menu bar's
-/// drop-down, and while the page doesn't take the title bar.
+/// Lets AppKit place the window buttons where it does in Finder: an empty
+/// unified toolbar makes the title bar tall, and AppKit centers the buttons
+/// in it and moves them itself on resize and in full screen. The page is told
+/// where they ended up, rather than the buttons being moved to suit the page.
 @MainActor
 final class WindowButtonLayout {
   private weak var window: NSWindow?
-  private let buttons: [NSButton]
-  private let container: NSView
-  /// The container's own height, to put back when the page gives the title
-  /// bar up; AppKit places the buttons in it again itself.
-  private let standardContainerHeight: CGFloat
-  private let buttonSize: NSSize
-  private let spacing: CGFloat
-  private var observers: [NSObjectProtocol] = []
-  private var isApplying = false
-  /// Set when AppKit moves a view while `apply` is moving the others.
-  private var needsAnotherPass = false
-  private var isFollowUpScheduled = false
+  private let zoomButton: NSButton
 
-  /// Whether the buttons sit in the page's title bar or AppKit's own.
+  /// Whether the page runs under the title bar, which gets the toolbar.
   var isOverlaid = false {
     didSet {
+      guard let window, isOverlaid != oldValue else { return }
       if isOverlaid {
-        apply()
-      } else if oldValue {
-        restoreStandardLayout()
+        let toolbar = NSToolbar(identifier: "ChatWindowToolbar")
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .none
+      } else {
+        window.toolbar = nil
       }
     }
   }
 
   init?(window: NSWindow) {
-    let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-      .compactMap { window.standardWindowButton($0) }
-    guard buttons.count == 3, let container = buttons[0].superview?.superview else { return nil }
+    guard let zoomButton = window.standardWindowButton(.zoomButton) else { return nil }
     self.window = window
-    self.buttons = buttons
-    self.container = container
-    standardContainerHeight = container.frame.height
-    buttonSize = buttons[0].frame.size
-    spacing = buttons[1].frame.minX - buttons[0].frame.minX
-
-    // No queue: the block runs right as AppKit moves a view, inside its
-    // layout pass, so the buttons are back before the window draws. Put on
-    // the main queue instead, it ran a pass later, and each resize drew a
-    // frame with the buttons where AppKit had them -- a visible jump. A
-    // follow-up a turn later still checks them, for a move AppKit makes
-    // after the notification (it left the zoom button out of line).
-    for view in [container] + buttons {
-      view.postsFrameChangedNotifications = true
-      observers.append(NotificationCenter.default.addObserver(
-        forName: NSView.frameDidChangeNotification, object: view, queue: nil
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          self?.apply()
-          self?.scheduleFollowUp()
-        }
-      })
-    }
+    self.zoomButton = zoomButton
   }
 
-  deinit {
-    observers.forEach(NotificationCenter.default.removeObserver)
-  }
-
-  /// Where the page's controls beside the buttons start. Worked out from the
-  /// layout rather than read off the buttons, which may sit where AppKit put
-  /// them for a moment. Full screen hides the buttons, so the space starts
-  /// near the edge there.
+  /// Where the page's controls beside the buttons start, and how tall the
+  /// title bar is, read off the window once AppKit has laid it out. Full
+  /// screen hides the buttons, so the space starts near the edge there.
   var metrics: ChatTitlebar.Metrics {
-    if window?.styleMask.contains(.fullScreen) == true {
-      return ChatTitlebar.Metrics(x: 12, height: ChatTitlebar.height)
+    guard let window else { return ChatTitlebar.Metrics(x: 80, height: ChatTitlebar.height) }
+    window.contentView?.superview?.layoutSubtreeIfNeeded()
+    if window.styleMask.contains(.fullScreen) {
+      return ChatTitlebar.Metrics(x: 12, height: max(window.frame.height - window.contentLayoutRect.maxY, 28))
     }
-    let zoomMaxX = ChatTitlebar.buttonInset - buttonSize.width / 2 + 2 * spacing + buttonSize.width
-    return ChatTitlebar.Metrics(x: zoomMaxX + ChatTitlebar.gapAfterButtons, height: ChatTitlebar.height)
-  }
-
-  /// Puts the container and the buttons where they belong. AppKit can move
-  /// one button while this moves another (the zoom button, laid out again
-  /// when its neighbors move), so a move during a pass asks for another one;
-  /// a few settle it, and whatever is still off is put back a turn later.
-  func apply() {
-    guard !isApplying else {
-      needsAnotherPass = true
-      return
-    }
-    isApplying = true
-    defer { isApplying = false }
-    for _ in 0..<4 {
-      needsAnotherPass = false
-      applyOnce()
-      guard needsAnotherPass else { return }
-    }
-    scheduleFollowUp()
-  }
-
-  /// One more pass a turn later, once AppKit's layout has finished; does
-  /// nothing when everything is already in place.
-  private func scheduleFollowUp() {
-    guard !isFollowUpScheduled else { return }
-    isFollowUpScheduled = true
-    DispatchQueue.main.async { [weak self] in
-      self?.isFollowUpScheduled = false
-      self?.apply()
-    }
-  }
-
-  private func applyOnce() {
-    guard isOverlaid, let window, !window.styleMask.contains(.fullScreen) else { return }
-    let origins = buttons.indices.map { index in
-      NSPoint(
-        x: ChatTitlebar.buttonInset - buttonSize.width / 2 + CGFloat(index) * spacing,
-        y: (ChatTitlebar.height - buttonSize.height) / 2)
-    }
-    let frame = containerFrame(height: ChatTitlebar.height, in: window)
-    // Only what's off, so the frame notifications this sends settle.
-    let isContainerOff = frame != container.frame
-    let isButtonOff = zip(buttons, origins).contains { $0.frame.origin != $1 }
-    guard isContainerOff || isButtonOff else { return }
-
-    if isContainerOff { container.frame = frame }
-    for (button, origin) in zip(buttons, origins) where button.frame.origin != origin {
-      button.setFrameOrigin(origin)
-    }
-  }
-
-  /// Gives the title bar back to AppKit: the container's own height, and a
-  /// fresh layout that places the buttons where AppKit wants them.
-  private func restoreStandardLayout() {
-    guard let window else { return }
-    container.frame = containerFrame(height: standardContainerHeight, in: window)
-    buttons[0].superview?.needsLayout = true
-    container.needsLayout = true
-  }
-
-  private func containerFrame(height: CGFloat, in window: NSWindow) -> NSRect {
-    var frame = container.frame
-    frame.size.height = height
-    frame.origin.y = window.frame.height - height
-    return frame
+    // Twice the buttons' center from the top, so a control the page centers
+    // in the strip lines up with them.
+    let zoom = zoomButton.convert(zoomButton.bounds, to: nil)
+    return ChatTitlebar.Metrics(
+      x: zoom.maxX + ChatTitlebar.gapAfterButtons, height: 2 * (window.frame.height - zoom.midY))
   }
 }
