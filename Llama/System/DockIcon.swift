@@ -17,21 +17,15 @@ enum DockIcon {
 
   private static var reasons: Set<Reason> = []
 
-  /// The app that was in front before Llama's first window took over, to
-  /// hand the front back to when the last one closes.
-  private static var previousApp: NSRunningApplication?
-
   /// Bumped by every show, so a hide still waiting on the hand-off can tell a
   /// window opened again in the meantime.
   private static var generation = 0
 
   static func show(for reason: Reason) {
-    if reasons.isEmpty {
-      let front = NSWorkspace.shared.frontmostApplication
-      previousApp = front == .current ? nil : front
-    }
     reasons.insert(reason)
     generation += 1
+    // Undoes the hide that handed the front over when the last window closed.
+    if NSApp.isHidden { NSApp.unhide(nil) }
     NSApp.setActivationPolicy(.regular)
   }
 
@@ -40,15 +34,13 @@ enum DockIcon {
   /// Not straight away while Llama is the active app: an accessory app has no
   /// menu bar, so the menu bar would empty out until macOS picked another app,
   /// and the status items shift left and back as it does -- a visible jump.
-  /// So the app that was in front before gets it back first, and the icon goes
-  /// once that app is active.
+  /// So Llama hides first, as Cmd-H does, which hands the front to the next
+  /// app at once, and the icon goes once that app is active. Asking that app
+  /// to activate instead took half a second to land.
   static func hide(for reason: Reason) {
     reasons.remove(reason)
     guard reasons.isEmpty else { return }
-
-    let app = previousApp
-    previousApp = nil
-    guard NSApp.isActive, let app, !app.isTerminated, app.activate() else {
+    guard NSApp.isActive else {
       NSApp.setActivationPolicy(.accessory)
       return
     }
@@ -68,9 +60,10 @@ enum DockIcon {
     ) { _ in
       MainActor.assumeIsolated { finish() }
     }
-    // In case the activation never reports back (the app hangs or quits).
+    // In case no app reports becoming active.
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
       MainActor.assumeIsolated { finish() }
     }
+    NSApp.hide(nil)
   }
 }
