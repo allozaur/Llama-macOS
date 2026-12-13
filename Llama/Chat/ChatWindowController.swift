@@ -53,6 +53,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 
+  /// Fills the window with the page's background, and gives it the page's light or dark
+  /// appearance: the window buttons are drawn for the window's appearance, and dark ones lose
+  /// their shape over a light page.
+  private static func applyPageBackground(to window: NSWindow) {
+    let color = lastPageBackground
+    window.backgroundColor = color
+    guard let rgb = color.usingColorSpace(.sRGB) else { return }
+    let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+    window.appearance = NSAppearance(named: luminance > 0.5 ? .aqua : .darkAqua)
+  }
+
   /// The route the window last showed (path and `#` fragment), so the window reopens there.
   private static let lastRouteKey = "chatWindowLastRoute"
 
@@ -140,7 +151,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     // The window's color shows until the page draws, instead of white.
     webView.setValue(false, forKey: "drawsBackground")
-    window.backgroundColor = Self.lastPageBackground
+    Self.applyPageBackground(to: window)
     window.contentView = webView
     window.center()
 
@@ -336,7 +347,7 @@ extension ChatWindowController: WKScriptMessageHandler {
     case "background":
       guard let rgb = body["rgb"] as? [Double], rgb.count == 3 else { return }
       UserDefaults.standard.set(rgb, forKey: Self.pageBackgroundKey)
-      window?.backgroundColor = Self.lastPageBackground
+      if let window { Self.applyPageBackground(to: window) }
     default:
       break
     }
