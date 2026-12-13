@@ -203,12 +203,14 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     updateTitlebarMetrics()
   }
 
-  func windowWillExitFullScreen(_ notification: Notification) {
-    buttonLayout?.isFullScreen = false
-  }
-
+  // The toolbar comes back once the window is out of full screen: added while
+  // still in it, AppKit lays the title bar out for full screen and leaves
+  // the buttons at a plain title bar's place.
   func windowDidExitFullScreen(_ notification: Notification) {
+    buttonLayout?.isFullScreen = false
     updateTitlebarMetrics()
+    // The buttons settle into the taller title bar on the next layout pass.
+    DispatchQueue.main.async { [weak self] in self?.updateTitlebarMetrics() }
   }
 
   // AppKit lays the title bar out again at these, so the page hears where
