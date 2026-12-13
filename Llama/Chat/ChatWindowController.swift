@@ -349,22 +349,21 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
-    buttonLayout?.apply()
     updateTitlebarMetrics()
   }
 
-  // AppKit lays the title bar out again at these too, sometimes without a
-  // frame change the button layout hears of.
+  // AppKit lays the title bar out again at these, so the page hears where
+  // the buttons are now.
   func windowDidEndLiveResize(_ notification: Notification) {
-    buttonLayout?.apply()
+    updateTitlebarMetrics()
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
-    buttonLayout?.apply()
+    updateTitlebarMetrics()
   }
 
   func windowDidResignKey(_ notification: Notification) {
-    buttonLayout?.apply()
+    updateTitlebarMetrics()
   }
 
   /// Closing the window while the page is busy only hides it: a reply keeps generating on the
@@ -486,6 +485,9 @@ extension ChatWindowController: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     needsReload = false
+    // A new page starts from the metrics its script was made with, from
+    // before the title bar was laid out.
+    updateTitlebarMetrics()
   }
 
   func webView(
