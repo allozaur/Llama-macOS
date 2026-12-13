@@ -21,6 +21,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var window: NSWindow?
   private var webView: ChatWebView?
   private var titleObservation: NSKeyValueObservation?
+  private var urlObservation: NSKeyValueObservation?
   /// Keeps the window buttons placed for the title bar style.
   private var buttonLayout: WindowButtonLayout?
   /// Where each download in flight is being saved, to reveal it once done.
@@ -32,6 +33,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var microphone: ChatMicrophone?
   /// Sign-in popups the page has open (see `ChatPopupWindow`).
   private var popups: [ChatPopupWindow] = []
+  /// Whether the page has a reply or a tool call in flight (see `activityScript`).
+  private var isPageBusy = false
+  /// Set while the window is closed but its page is kept running, hidden, for a busy chat.
+  private var isKeptForRun = false
 
   /// The host every in-window WebUI URL is rewritten to.
   private static let host = "localhost"
@@ -39,15 +44,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   /// The name the window's frame is saved under, across openings and launches.
   private static let frameName = "ChatWindow"
 
-  /// Whether the last page shown had the title bar layout, so the next window
-  /// opens in that style straight away instead of switching once the page
-  /// has loaded. Off until a page has said so: a standard title bar is right
-  /// for any page, while the window buttons would sit over one without the
-  /// layout. A cache, not a preference, so it lives here rather than in
-  /// `UserSettings`.
-  /// The last page's background color, which a new window fills with until
-  /// its page draws: an empty web view would otherwise paint white, which
-  /// flashed before a dark WebUI came in. A cache, like `lastPageOverlaid`.
+  /// The last page's background color, which a new window fills with until its page draws,
+  /// instead of a white flash.
   private static let pageBackgroundKey = "chatWindowPageBackground"
   private static var lastPageBackground: NSColor {
     guard let rgb = UserDefaults.standard.array(forKey: pageBackgroundKey) as? [Double], rgb.count == 3
@@ -55,6 +53,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
   }
 
+  /// The route the window last showed (path and `#` fragment), so the window reopens there.
+  private static let lastRouteKey = "chatWindowLastRoute"
+
+  /// Whether the last page had the title bar layout, so the next window opens in that style.
   private static let titlebarOverlaidKey = "chatWindowTitlebarOverlaid"
   private static var lastPageOverlaid: Bool {
     get { UserDefaults.standard.bool(forKey: titlebarOverlaidKey) }
@@ -74,11 +76,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     guard let target = components.url else { return }
 
     if let webView, window != nil {
+      isKeptForRun = false
       if components.query != nil || needsReload {
         webView.load(URLRequest(url: target))
       }
     } else {
-      makeWindow().load(URLRequest(url: target))
+      makeWindow().load(URLRequest(url: Self.restoringLastRoute(target)))
     }
 
     window?.makeKeyAndOrderFront(nil)
@@ -117,6 +120,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     ))
     contentController.addUserScript(WKUserScript(
       source: ChatMicrophone.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    contentController.addUserScript(WKUserScript(
+      source: Self.activityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     // Retained by the content controller until `windowWillClose` removes it.
     contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
@@ -149,6 +154,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       }
     }
 
+    urlObservation = webView.observe(\.url, options: [.new]) { webView, _ in
+      MainActor.assumeIsolated {
+        guard let url = webView.url, Self.isWebUI(url),
+          let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return }
+        UserDefaults.standard.set(
+          ["path": components.path, "fragment": components.fragment].compactMapValues { $0 },
+          forKey: Self.lastRouteKey)
+      }
+    }
+
     self.webView = webView
     self.window = window
     setTitlebarOverlaid(Self.lastPageOverlaid)
@@ -158,6 +174,53 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     window.setFrameUsingName(Self.frameName)
     window.setFrameAutosaveName(Self.frameName)
     return webView
+  }
+
+  /// `url`, or the route the window last showed when `url` is the page's bare address: a link that
+  /// names a page, a model or a prompt goes where it says.
+  private static func restoringLastRoute(_ url: URL) -> URL {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      components.query == nil, components.fragment == nil, ["", "/"].contains(components.path),
+      let route = UserDefaults.standard.dictionary(forKey: lastRouteKey) as? [String: String]
+    else { return url }
+    components.path = route["path"] ?? ""
+    components.fragment = route["fragment"]
+    return components.url ?? url
+  }
+
+  /// Tells the window whether a chat is running: the form shows its Stop button for the whole
+  /// run, tool calls and permission prompts included.
+  private static let activityScript = """
+    (() => {
+      const handler = window.webkit?.messageHandlers?.\(ChatTitlebar.messageHandlerName);
+      if (!handler) return;
+      const isRunning = () =>
+        [...document.querySelectorAll('button .sr-only')].some((label) => label.textContent === 'Stop');
+      let busy = false;
+      setInterval(() => {
+        if (isRunning() === busy) return;
+        busy = !busy;
+        handler.postMessage({ type: 'busy', busy });
+      }, 1000);
+    })();
+    """
+
+  /// A closed window that was kept for a busy page goes for good once the page is idle.
+  private func setPageBusy(_ busy: Bool) {
+    isPageBusy = busy
+    if !busy, isKeptForRun {
+      window?.close()
+    }
+  }
+
+  /// Saves the window's frame. Autosave can miss the last change -- a window filled to the screen
+  /// from the green button was coming back at its earlier size. Not a full screen one, which would
+  /// come back as a normal window the size of the screen; autosave still holds the frame from
+  /// before full screen.
+  private func saveFrame() {
+    if let window, !window.styleMask.contains(.fullScreen) {
+      window.saveFrame(usingName: Self.frameName)
+    }
   }
 
   /// Gives the title bar to the page, or takes it back.
@@ -213,34 +276,24 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     DispatchQueue.main.async { [weak self] in self?.updateTitlebarMetrics() }
   }
 
-  // AppKit lays the title bar out again at these, so the page hears where
-  // the buttons are now.
-  func windowDidEndLiveResize(_ notification: Notification) {
-    updateTitlebarMetrics()
-  }
-
-  func windowDidBecomeKey(_ notification: Notification) {
-    updateTitlebarMetrics()
-  }
-
-  func windowDidResignKey(_ notification: Notification) {
-    updateTitlebarMetrics()
+  /// Closing the window while the page is busy only hides it: a reply keeps generating on the
+  /// server either way, but the agent loop that runs its tool calls lives in the page. The page
+  /// goes once it's idle (`setPageBusy`), or comes back as it was with the next Open chat.
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard isPageBusy else { return true }
+    saveFrame()
+    microphone?.stop()
+    sender.orderOut(nil)
+    isKeptForRun = true
+    return false
   }
 
   func windowWillClose(_ notification: Notification) {
-    // Autosave can miss the last change -- a window filled to the screen
-    // from the green button was coming back at its earlier size -- so the
-    // frame it closes at is saved here as well. Not a full screen one, which
-    // would come back as a normal window the size of the screen; autosave
-    // still holds the frame from before full screen.
-    if let window, !window.styleMask.contains(.fullScreen) {
-      window.saveFrame(usingName: Self.frameName)
-    }
-    // Tear the page down rather than keep it alive hidden: a running chat
-    // would otherwise keep streaming (and the web content process keep its
-    // memory) with no window to show it. History lives in the page's storage,
-    // so the next open picks up where this one left off.
+    saveFrame()
+    // An idle page goes rather than stay alive hidden, holding the web content process's memory.
+    // History lives in the page's storage, so the next open picks up where this one left off.
     titleObservation = nil
+    urlObservation = nil
     webView?.configuration.userContentController.removeScriptMessageHandler(
       forName: ChatTitlebar.messageHandlerName)
     webView?.configuration.userContentController.removeScriptMessageHandler(
@@ -254,6 +307,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     window = nil
     buttonLayout = nil
     needsReload = false
+    isPageBusy = false
+    isKeptForRun = false
   }
 }
 
@@ -274,6 +329,8 @@ extension ChatWindowController: WKScriptMessageHandler {
       if supported != webView?.isTitlebarOverlaid {
         setTitlebarOverlaid(supported)
       }
+    case "busy":
+      setPageBusy(body["busy"] as? Bool ?? false)
     case "drag":
       webView?.isOverDragArea = body["draggable"] as? Bool ?? false
     case "background":
@@ -366,16 +423,16 @@ extension ChatWindowController: WKNavigationDelegate {
     setTitlebarOverlaid(false)
   }
 
-  /// A crashed or jettisoned web content process leaves a blank window;
-  /// reloading brings the chat back.
-  /// A new page has none of the old one's tracks, so nothing would stop
-  /// their recording.
+  /// A new page has none of the old one's microphone tracks, so nothing would stop the recording.
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     microphone?.stop()
+    setPageBusy(false)
   }
 
+  /// A crashed web content process leaves a blank window; reloading brings the chat back.
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     microphone?.stop()
+    guard !isKeptForRun else { return setPageBusy(false) }
     Self.logger.error("Chat web content process terminated; reloading")
     webView.reload()
   }
@@ -438,59 +495,6 @@ extension ChatWindowController: WKUIDelegate {
     }
     panel.beginSheetModal(for: window) { response in
       completionHandler(response == .OK ? panel.urls : nil)
-    }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    runJavaScriptAlertPanelWithMessage message: String,
-    initiatedByFrame frame: WKFrameInfo,
-    completionHandler: @escaping @MainActor () -> Void
-  ) {
-    let alert = NSAlert()
-    alert.messageText = message
-    alert.addButton(withTitle: "OK")
-    present(alert, in: webView) { _ in completionHandler() }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    runJavaScriptConfirmPanelWithMessage message: String,
-    initiatedByFrame frame: WKFrameInfo,
-    completionHandler: @escaping @MainActor (Bool) -> Void
-  ) {
-    let alert = NSAlert()
-    alert.messageText = message
-    alert.addButton(withTitle: "OK")
-    alert.addButton(withTitle: "Cancel")
-    present(alert, in: webView) { completionHandler($0 == .alertFirstButtonReturn) }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    runJavaScriptTextInputPanelWithPrompt prompt: String,
-    defaultText: String?,
-    initiatedByFrame frame: WKFrameInfo,
-    completionHandler: @escaping @MainActor (String?) -> Void
-  ) {
-    let alert = NSAlert()
-    alert.messageText = prompt
-    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-    field.stringValue = defaultText ?? ""
-    alert.accessoryView = field
-    alert.addButton(withTitle: "OK")
-    alert.addButton(withTitle: "Cancel")
-    alert.window.initialFirstResponder = field
-    present(alert, in: webView) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
-  }
-
-  private func present(
-    _ alert: NSAlert, in webView: WKWebView, completion: @escaping @MainActor (NSApplication.ModalResponse) -> Void
-  ) {
-    if let window = webView.window {
-      alert.beginSheetModal(for: window) { completion($0) }
-    } else {
-      completion(alert.runModal())
     }
   }
 }
