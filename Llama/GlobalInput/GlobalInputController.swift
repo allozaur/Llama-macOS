@@ -93,6 +93,8 @@ final class GlobalInputController {
     // Take key focus without activating the app -- a non-activating panel can
     // become key on its own. Activating (`NSApp.activate`) would also bring every
     // other Llama window (e.g. Settings) to the front along with the panel.
+    // A hidden app (see `DockIcon.hide`) shows no windows, so unhide it without activating.
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
     panel.makeKeyAndOrderFront(nil)
   }
 
@@ -209,9 +211,7 @@ final class GlobalInputController {
     }
 
     logger.info("Dispatching captured prompt to \(url.absoluteString, privacy: .public)")
-    // The installed web app when there is one, otherwise the default browser
-    // (async open inside `SafariWebApp`), matching the menu's chat rows.
-    SafariWebApp.open(url)
+    ChatOpener.open(url)
   }
 
   /// Installed models the panel can chat with. Decision and embedding models
