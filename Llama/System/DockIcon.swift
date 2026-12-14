@@ -1,6 +1,6 @@
 import AppKit
 
-/// Shows the app in the Dock while any of its windows is open.
+/// Shows the app in the Dock while a window that asks for it is open.
 @MainActor
 enum DockIcon {
   enum Reason: Hashable {
@@ -22,9 +22,10 @@ enum DockIcon {
 
   /// Hides the app first, handing the front over, so the menu bar doesn't jump.
   static func hide(for reason: Reason) {
-    reasons.remove(reason)
-    guard reasons.isEmpty else { return }
-    guard NSApp.isActive else {
+    guard reasons.remove(reason) != nil, reasons.isEmpty else { return }
+    // Another window stays open, such as a chat window kept out of the Dock.
+    let openWindows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
+    guard NSApp.isActive, openWindows.count <= 1 else {
       NSApp.setActivationPolicy(.accessory)
       return
     }

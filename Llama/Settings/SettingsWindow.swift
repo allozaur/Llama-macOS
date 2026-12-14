@@ -868,6 +868,21 @@ struct SettingsView: View {
           Toggle("", isOn: binding({ UserSettings.openChatInBrowser }, { UserSettings.openChatInBrowser = $0 }))
             .labelsHidden()
         }
+
+        SettingRow(
+          title: "Show in Dock",
+          description: "Shows Llama in the Dock and the app switcher while its chat window is open."
+        ) {
+          Toggle(
+            "",
+            isOn: binding({ UserSettings.showChatInDock }) {
+              UserSettings.showChatInDock = $0
+              ChatWindowController.shared.updateDockIcon()
+            }
+          )
+          .labelsHidden()
+        }
+        .disabled(UserSettings.openChatInBrowser)
       }
 
       // Global-input shortcut section. It belongs here rather than in General:

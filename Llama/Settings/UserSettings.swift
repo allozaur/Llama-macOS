@@ -56,6 +56,7 @@ enum UserSettings {
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
     static let openChatInBrowser = "openChatInBrowser"
+    static let showChatInDock = "showChatInDock"
   }
 
   private static let defaults = UserDefaults.standard
@@ -350,6 +351,16 @@ enum UserSettings {
     }
     set {
       defaults.set(newValue, forKey: Keys.openChatInBrowser)
+    }
+  }
+
+  /// Off by default: the chat window is opened from the menu bar, like the rest of Llama.
+  static var showChatInDock: Bool {
+    get {
+      defaults.bool(forKey: Keys.showChatInDock)
+    }
+    set {
+      defaults.set(newValue, forKey: Keys.showChatInDock)
     }
   }
 

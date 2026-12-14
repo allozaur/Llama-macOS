@@ -68,9 +68,18 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       makeWindow().load(URLRequest(url: Self.restoringLastRoute(target)))
     }
 
-    DockIcon.show(for: .chat)
+    if UserSettings.showChatInDock { DockIcon.show(for: .chat) }
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+  }
+
+  func updateDockIcon() {
+    guard window?.isVisible == true else { return }
+    if UserSettings.showChatInDock {
+      DockIcon.show(for: .chat)
+    } else {
+      DockIcon.hide(for: .chat)
+    }
   }
 
   private func makeWindow() -> WKWebView {
