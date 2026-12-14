@@ -104,6 +104,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
       source: ChatMicrophone.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     contentController.addUserScript(WKUserScript(
       source: Self.activityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    contentController.addUserScript(WKUserScript(
+      source: Self.systemFontScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
     let webView = ChatWebView(frame: .zero, configuration: configuration)
@@ -160,6 +162,16 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     components.fragment = route["fragment"]
     return components.url ?? url
   }
+
+  /// The page's text in the system font instead of Llama Sans; code keeps Llama Mono, and the logo is an SVG.
+  private static let systemFontScript = """
+    (() => {
+      const font = "system-ui, -apple-system, sans-serif";
+      const style = Object.assign(document.createElement('style'), { id: 'llama-chat-window-font' });
+      style.textContent = `:root { --font-sans: ${font}; font-family: ${font}; } .font-sans { font-family: ${font}; }`;
+      document.documentElement.append(style);
+    })();
+    """
 
   /// The form shows its Stop button for the whole run, tool calls and permission prompts included.
   private static let activityScript = """
