@@ -88,9 +88,12 @@ class ItemView: NSView {
   }
 
   /// Opens a WebUI link wherever chat opens and closes the menu.
+  ///
+  /// The menu closes first: the app can't activate while the menu is tracking, so the
+  /// chat window would open behind the front app (see `openSettings(tab:)`).
   func openChat(_ url: URL) {
-    ChatOpener.open(url)
     dismissMenu()
+    ChatOpener.open(url)
   }
 
   /// Dismisses the enclosing menu. Our menu items are disabled so clicks don't
