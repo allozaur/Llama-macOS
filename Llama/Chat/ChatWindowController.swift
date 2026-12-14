@@ -18,6 +18,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var downloadDestinations: [ObjectIdentifier: URL] = [:]
   /// The next Open chat reloads a page that failed to load.
   private var needsReload = false
+  private var microphone: ChatMicrophone?
   private var popups: [ChatPopupWindow] = []
   private var isPageBusy = false
   /// The window is closed, but its page runs on hidden until the chat is idle.
@@ -94,14 +95,21 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
     configuration.preferences.isElementFullscreenEnabled = true
+    // The microphone's audio context starts after the click has passed.
+    configuration.mediaTypesRequiringUserActionForPlayback = []
     let contentController = configuration.userContentController
     contentController.addUserScript(ChatTitlebar.userScript(
       metrics: buttonLayout?.metrics ?? ChatTitlebar.Metrics(x: 0, height: 0, isOverlaid: false)))
+    contentController.addUserScript(ChatMicrophone.userScript)
     contentController.addUserScript(ChatScript.userScript(
       "activity", config: ["handlerName": ChatTitlebar.messageHandlerName, "attribute": Self.chatRunningAttribute]))
     contentController.add(self, name: ChatTitlebar.messageHandlerName)
 
     let webView = ChatWebView(frame: .zero, configuration: configuration)
+    let microphone = ChatMicrophone(webView: webView)
+    contentController.addScriptMessageHandler(
+      microphone, contentWorld: .page, name: ChatMicrophone.messageHandlerName)
+    self.microphone = microphone
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = true
@@ -231,6 +239,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard isPageBusy else { return true }
     saveFrame()
+    microphone?.end()
     sender.orderOut(nil)
     isKeptForRun = true
     DockIcon.hide(for: .chat)
@@ -243,6 +252,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     urlObservation = nil
     webView?.configuration.userContentController.removeScriptMessageHandler(
       forName: ChatTitlebar.messageHandlerName)
+    webView?.configuration.userContentController.removeScriptMessageHandler(
+      forName: ChatMicrophone.messageHandlerName, contentWorld: .page)
+    microphone?.stop()
+    microphone = nil
     popups.forEach { $0.close() }
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
@@ -358,10 +371,12 @@ extension ChatWindowController: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     self.webView?.isOverDragArea = false
+    microphone?.stop()
     setPageBusy(false)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    microphone?.stop()
     guard !isKeptForRun else { return setPageBusy(false) }
     Self.logger.error("Chat web content process terminated; reloading")
     webView.reload()
@@ -371,6 +386,16 @@ extension ChatWindowController: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension ChatWindowController: WKUIDelegate {
+  /// The WebUI's own microphone needs no WebKit prompt on top of macOS's.
+  func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+  ) {
+    let isOwnOrigin = origin.host == Self.host && origin.port == LlamaServer.port
+    decisionHandler(isOwnOrigin && type == .microphone ? .grant : .prompt)
+  }
+
   /// New windows go to the browser, except a sized popup (a sign-in), which needs the page's session.
   func webView(
     _ webView: WKWebView,
