@@ -64,8 +64,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    // Read first, while the launch event is current.
-    let isOpenedByHand = Self.isOpenedByHand
     // Carry pre-rename (LlamaBarn) settings and staging files into the new
     // (Llama) identity. Must run before anything reads settings or scans the
     // cache below (ModelManager, the server, the menu).
@@ -173,14 +171,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // Drain any llama:// URLs that arrived during cold-launch before the rest
     // of the app was ready.
     didBootstrap = true
-    // A launch by hand opens chat, or the menu for browser users, rather than a tab every time.
-    if isOpenedByHand, pendingURLs.isEmpty, UserSettings.hasSeenWelcome {
-      if UserSettings.openChatInBrowser {
-        menuController?.openMenu(after: 0.3)
-      } else {
-        ChatOpener.openWhenServerReady()
-      }
-    }
     let queued = pendingURLs
     pendingURLs.removeAll()
     for url in queued {
@@ -188,20 +178,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     logger.info("Llama startup complete")
-  }
-
-  /// Passed by an app that starts Llama for its server, so the launch opens nothing.
-  static let launchedForServerArgument = "--launched-for-server"
-
-  private static var isOpenedByHand: Bool {
-    guard !CommandLine.arguments.contains(launchedForServerArgument),
-      let event = NSAppleEventManager.shared().currentAppleEvent,
-      event.eventClass == AEEventClass(kCoreEventClass),
-      event.eventID == AEEventID(kAEOpenApplication)
-    else { return false }
-    let launchKind = event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
-    return launchKind != OSType(keyAELaunchedAsLogInItem)
-      && launchKind != OSType(keyAELaunchedAsServiceItem)
   }
 
   /// A click on the Dock icon with no window showing opens chat, or the menu for browser users.
