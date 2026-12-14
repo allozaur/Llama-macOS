@@ -18,6 +18,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
   private var downloadDestinations: [ObjectIdentifier: URL] = [:]
   /// The next Open chat reloads a page that failed to load.
   private var needsReload = false
+  private var popups: [ChatPopupWindow] = []
   private var isPageBusy = false
   /// The window is closed, but its page runs on hidden until the chat is idle.
   private var isKeptForRun = false
@@ -242,6 +243,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     urlObservation = nil
     webView?.configuration.userContentController.removeScriptMessageHandler(
       forName: ChatTitlebar.messageHandlerName)
+    popups.forEach { $0.close() }
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
     webView = nil
@@ -369,13 +371,24 @@ extension ChatWindowController: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension ChatWindowController: WKUIDelegate {
-  /// New windows go to the browser.
+  /// New windows go to the browser, except a sized popup (a sign-in), which needs the page's session.
   func webView(
     _ webView: WKWebView,
     createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    if windowFeatures.width != nil || windowFeatures.height != nil {
+      // Sign-in pages are other sites: none of the chat window's scripts or message handlers.
+      configuration.userContentController = WKUserContentController()
+      let popup = ChatPopupWindow(
+        configuration: configuration, features: windowFeatures, over: window
+      ) { [weak self] closed in
+        self?.popups.removeAll { $0 === closed }
+      }
+      popups.append(popup)
+      return popup.webView
+    }
     if let url = navigationAction.request.url, Self.isExternalScheme(url) {
       Self.openExternally(url)
     }
