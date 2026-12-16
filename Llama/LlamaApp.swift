@@ -68,7 +68,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // (Llama) identity. Must run before anything reads settings or scans the
     // cache below (ModelManager, the server, the menu).
     RenameMigration.runIfNeeded()
-    UserSettings.settleOpenChatInBrowserDefault()
 
     // Drop a commented template at ~/.config/llama/models.user.ini so the
     // override file is discoverable. Must run before the first cache scan
@@ -180,14 +179,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     logger.info("Llama startup complete")
   }
 
-  /// A click on the Dock icon with no window showing opens chat, or the menu for browser users.
+  /// A click on the Dock icon with no window showing opens the chat window, or the menu for browser users.
   @MainActor
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
     guard !hasVisibleWindows else { return true }
-    if UserSettings.openChatInBrowser {
-      menuController?.openMenu(after: 0.3)
-    } else {
+    if UserSettings.openChatInWindow {
       ChatOpener.openWhenServerReady()
+    } else {
+      menuController?.openMenu(after: 0.3)
     }
     return false
   }

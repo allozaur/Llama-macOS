@@ -1,13 +1,13 @@
 import Foundation
 
-/// Opens WebUI links in the chat window, or the browser if chosen in Settings.
+/// Opens WebUI links in the browser, or the chat window if chosen in Settings.
 @MainActor
 enum ChatOpener {
   static func open(_ url: URL) {
-    if UserSettings.openChatInBrowser {
-      SafariWebApp.open(url)
-    } else {
+    if UserSettings.openChatInWindow {
       ChatWindowController.shared.open(url)
+    } else {
+      SafariWebApp.open(url)
     }
   }
 

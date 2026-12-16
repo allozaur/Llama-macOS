@@ -862,10 +862,10 @@ struct SettingsView: View {
 
       Section {
         SettingRow(
-          title: "Open chat in browser",
-          description: "Opens chat in your browser instead of a Llama window."
+          title: "Open chat in a Llama window",
+          description: "Opens chat in a window of its own instead of your browser."
         ) {
-          Toggle("", isOn: binding({ UserSettings.openChatInBrowser }, { UserSettings.openChatInBrowser = $0 }))
+          Toggle("", isOn: binding({ UserSettings.openChatInWindow }, { UserSettings.openChatInWindow = $0 }))
             .labelsHidden()
         }
       }

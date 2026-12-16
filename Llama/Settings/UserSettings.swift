@@ -55,7 +55,7 @@ enum UserSettings {
     static let customWebUIDirectory = "customWebUIDirectory"
     static let modelAliases = "modelAliases"
     static let pinnedModelIds = "pinnedModelIds"
-    static let openChatInBrowser = "openChatInBrowser"
+    static let openChatInWindow = "openChatInWindow"
   }
 
   private static let defaults = UserDefaults.standard
@@ -343,21 +343,15 @@ enum UserSettings {
 
   // MARK: - Chat Window
 
-  /// Posts no change notification, which would restart the server for nothing.
-  static var openChatInBrowser: Bool {
+  /// Opt-in: chat opens in the browser unless set. Posts no change notification, which would
+  /// restart the server for nothing.
+  static var openChatInWindow: Bool {
     get {
-      defaults.bool(forKey: Keys.openChatInBrowser)
+      defaults.bool(forKey: Keys.openChatInWindow)
     }
     set {
-      defaults.set(newValue, forKey: Keys.openChatInBrowser)
+      defaults.set(newValue, forKey: Keys.openChatInWindow)
     }
-  }
-
-  /// An install from before the chat window keeps the browser, where its chat history is
-  /// (IndexedDB isn't shared with the window). New installs get the window.
-  static func settleOpenChatInBrowserDefault() {
-    guard defaults.object(forKey: Keys.openChatInBrowser) == nil else { return }
-    openChatInBrowser = hasSeenWelcome
   }
 
   // MARK: - Agent Mode
