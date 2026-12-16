@@ -76,6 +76,16 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     NSApp.activate(ignoringOtherApps: true)
   }
 
+  /// Lets the window's pages use the server's agent (see `AgentPairing`).
+  /// The window owns its cookies, so it needs no pairing link, and a page
+  /// that is open, or reopens on its last route, stays where it is.
+  func pairWithAgent() async {
+    var origin = LlamaServer.webuiComponents()
+    origin.host = Self.host
+    guard let origin = origin.url else { return }
+    await AgentPairing.pair(WKWebsiteDataStore.default().httpCookieStore, origin: origin)
+  }
+
   private func makeWindow() -> WKWebView {
     // First, as the title bar script needs its metrics.
     let window = NSWindow(

@@ -33,12 +33,12 @@ enum SafariWebApp {
   /// falls back to the default browser when there is none.
   ///
   /// A bare origin ("Open chat") launches or activates the app, leaving a
-  /// running one on whatever it shows. A link with a query (a model to
-  /// select, a captured prompt) is delivered as an open-URL event, which the
-  /// app turns into navigation -- the only way a web app takes a URL other
-  /// than its start URL -- so the WebUI reads the same query a browser visit
-  /// would. Either step failing falls back to the browser, so a click always
-  /// opens something.
+  /// running one on whatever it shows, once it is paired with the server's
+  /// agent. A link with a query (a model to select, a captured prompt) is
+  /// delivered as an open-URL event, which the app turns into navigation --
+  /// the only way a web app takes a URL other than its start URL -- so the
+  /// WebUI reads the same query a browser visit would. Either step failing
+  /// falls back to the browser, so a click always opens something.
   static func open(_ url: URL) {
     #if DEBUG
       // Demo recordings open chat links in a throwaway viewer instead of the
@@ -46,8 +46,11 @@ enum SafariWebApp {
       // on camera:
       //   defaults write app.llama.Llama.dev debugChatOpener <path to .app>
       if let path = UserDefaults.standard.string(forKey: "debugChatOpener") {
-        NSWorkspace.shared.open(
-          [url], withApplicationAt: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
+        Task {
+          let link = await AgentPairing.link(for: url) ?? url
+          _ = try? await NSWorkspace.shared.open(
+            [link], withApplicationAt: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
+        }
         return
       }
     #endif
@@ -73,10 +76,19 @@ enum SafariWebApp {
         openInBrowser(url)
         return
       }
-      guard deliver else { return }
+      // A link the app navigates to anyway takes a pairing code along (see
+      // `AgentPairing`). A bare origin gets one only until the app has had a
+      // link from this server: the WebUI reloads to redeem it, which takes a
+      // running app off the page it was left on.
+      var pairingLink: URL?
+      if deliver || AgentPairing.needsPairing(app: app.bundleID) {
+        pairingLink = await AgentPairing.link(for: linkURL)
+      }
+      guard deliver || pairingLink != nil else { return }
       do {
         _ = try await NSWorkspace.shared.open(
-          [linkURL], withApplicationAt: app.url, configuration: NSWorkspace.OpenConfiguration())
+          [pairingLink ?? linkURL], withApplicationAt: app.url, configuration: NSWorkspace.OpenConfiguration())
+        if pairingLink != nil { AgentPairing.didPair(app: app.bundleID) }
       } catch {
         logger.error("Delivering link to web app: \(error.localizedDescription, privacy: .public)")
         // The original link, not the rehosted one: it's the server's own
@@ -86,10 +98,14 @@ enum SafariWebApp {
     }
   }
 
-  /// The fallback when the app can't take the link. Not awaited -- a cold
-  /// browser start would hold up the next request for this app.
+  /// The fallback when the app can't take the link, with a pairing code for
+  /// the browser (see `AgentPairing`). Not awaited -- a cold browser start
+  /// would hold up the next request for this app.
   private static func openInBrowser(_ url: URL) {
-    NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
+    Task {
+      let link = await AgentPairing.link(for: url) ?? url
+      _ = try? await NSWorkspace.shared.open(link, configuration: NSWorkspace.OpenConfiguration())
+    }
   }
 
   /// The web app pinned to the server `url` points at, if any.
