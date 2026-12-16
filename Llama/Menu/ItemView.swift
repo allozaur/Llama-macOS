@@ -87,12 +87,13 @@ class ItemView: NSView {
     dismissMenu()
   }
 
-  /// Opens a WebUI link in the Safari Web App installed for the server when
-  /// there is one (see `SafariWebApp`), otherwise in the default browser, and
-  /// closes the menu.
+  /// Opens a WebUI link wherever chat opens and closes the menu.
+  ///
+  /// The menu closes first: the app can't activate while the menu is tracking, so the
+  /// chat window would open behind the front app (see `openSettings(tab:)`).
   func openChat(_ url: URL) {
-    SafariWebApp.open(url)
     dismissMenu()
+    ChatOpener.open(url)
   }
 
   /// Dismisses the enclosing menu. Our menu items are disabled so clicks don't

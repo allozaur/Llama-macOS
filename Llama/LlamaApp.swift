@@ -179,6 +179,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     logger.info("Llama startup complete")
   }
 
+  /// A click on the Dock icon with no window showing opens the chat window, or the menu for browser users.
+  @MainActor
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    guard !hasVisibleWindows else { return true }
+    if UserSettings.openChatInWindow {
+      ChatOpener.openWhenServerReady()
+    } else {
+      menuController?.openMenu(after: 0.3)
+    }
+    return false
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     logger.info("Llama shutting down")
 
@@ -202,14 +214,14 @@ extension AppDelegate: SPUStandardUserDriverDelegate {
     _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
   ) {
     // Always show in dock when update dialog will appear
-    NSApp.setActivationPolicy(.regular)
+    MainActor.assumeIsolated { DockIcon.show(for: .update) }
   }
 
   // Called when the update process is completely finished (installed, skipped, or dismissed).
   // We use this to return the app to menu bar mode.
   func standardUserDriverWillFinishUpdateSession() {
     // Return to menu bar mode
-    NSApp.setActivationPolicy(.accessory)
+    MainActor.assumeIsolated { DockIcon.hide(for: .update) }
   }
 }
 
