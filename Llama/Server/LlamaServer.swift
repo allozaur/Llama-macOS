@@ -293,7 +293,7 @@ class LlamaServer {
       }
 
       guard let output = String(data: data, encoding: .utf8) else { return }
-      logMessage(output.trimmingCharacters(in: .whitespacesAndNewlines))
+      logMessage(AgentPairing.redactingCodes(in: output.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
   }
 
@@ -679,6 +679,10 @@ class LlamaServer {
 
     var environment = ProcessInfo.processInfo.environment
     for (key, value) in spec.env { environment[key] = value }
+    // The agent key, so the app can pair the chat it opens. Not part of
+    // `spec.env`, which Settings shows as a command: the key is a secret, and
+    // a server started from that command makes its own.
+    AgentPairing.serverWillLaunch(arguments: spec.arguments, environment: &environment)
     // Add Homebrew to the end of the inherited `PATH` (see `homebrewBinDir`).
     // Not part of `spec.env`: that holds values we set outright, while this
     // extends whatever the app inherited -- `displayCommand` renders it as

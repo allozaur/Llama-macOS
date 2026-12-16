@@ -5,7 +5,11 @@ import Foundation
 enum ChatOpener {
   static func open(_ url: URL) {
     if UserSettings.openChatInWindow {
-      ChatWindowController.shared.open(url)
+      // Paired first, so the page finds its agent as it loads.
+      Task {
+        await ChatWindowController.shared.pairWithAgent()
+        ChatWindowController.shared.open(url)
+      }
     } else {
       SafariWebApp.open(url)
     }
